@@ -267,13 +267,8 @@ kbd{font-family:inherit;border:1px solid var(--line);border-bottom-width:2px;bor
 .qwrap>summary::-webkit-details-marker{display:none}
 .qwrap>summary:hover{background:var(--surface-2)}
 .qlist{padding:.1rem .9rem .6rem;max-height:12rem;overflow:auto}
-.ctabs{display:flex;align-items:center;gap:.3rem;padding:.35rem .5rem;
-  border-bottom:1px solid var(--line)}
-.ctabs .tabs{flex-wrap:nowrap;overflow:auto;justify-content:flex-start}
-.ctabs .tab{white-space:nowrap;gap:.25rem}
-.tabx{opacity:.45;margin-left:.15rem}
-.tabx:hover{opacity:1;color:var(--bad)}
-.chatmini{flex:1;min-height:13rem;max-height:22rem;overflow:auto;display:flex;flex-direction:column;
+
+.chatmini{flex:1;min-height:13rem;max-height:min(60vh,34rem);overflow:auto;display:flex;flex-direction:column;
   gap:.35rem;padding-right:.2rem}
 .chatmini .bubble{font-size:var(--fs-12)}
 .cactions{display:flex;gap:.3rem;flex-wrap:wrap;margin:-.15rem 0 .35rem}
@@ -286,19 +281,51 @@ kbd{font-family:inherit;border:1px solid var(--line);border-bottom-width:2px;bor
 .ctab.on{background:var(--sel);color:var(--brand);font-weight:600}
 .cdot{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--brand);
   margin-left:.25rem;vertical-align:middle}
-/* chat dock */
-.chatdock{position:fixed;right:.9rem;bottom:.9rem;width:26rem;max-width:calc(100vw - 1.6rem);
-  height:30rem;background:var(--surface);border:1px solid var(--line);border-radius:12px;
-  z-index:75;display:flex;flex-direction:column;box-shadow:0 16px 40px rgba(0,0,0,.18)}
-.chatdock .ch{padding:.5rem .7rem;border-bottom:1px solid var(--line);display:flex;
+/* chat dock: conversation list on the left, thread on the right */
+.chatdock{position:fixed;right:.9rem;bottom:.9rem;width:min(56rem,calc(100vw - 1.8rem));
+  height:min(42rem,calc(100vh - 5.5rem));min-width:26rem;min-height:22rem;
+  background:var(--surface);border:1px solid var(--line);border-radius:12px;z-index:75;
+  display:flex;flex-direction:column;overflow:hidden;resize:both;
+  box-shadow:0 16px 44px rgba(0,0,0,.18)}
+.chatdock .ch{padding:.45rem .7rem;border-bottom:1px solid var(--line);display:flex;
   justify-content:space-between;align-items:center;font-weight:600;font-size:var(--fs-12)}
-.chatdock .body{flex:1;overflow:auto;padding:.6rem .7rem;display:flex;flex-direction:column;gap:.5rem}
-.bubble{max-width:88%;padding:.45rem .6rem;border-radius:10px;font-size:var(--fs-12);
-  white-space:pre-wrap;overflow-wrap:anywhere}
-.bubble.me{align-self:flex-end;background:var(--brand);color:var(--on-brand)}
-.bubble.you{align-self:flex-start;background:var(--surface-2);border:1px solid var(--line)}
-.bubble.sys{align-self:center;color:var(--dim);font-size:var(--fs-11)}
+.chatdock .cbody{display:grid;grid-template-columns:14.5rem 1fr;flex:1;min-height:0}
+.chatdock .clist{border-right:1px solid var(--line);overflow:auto;min-height:0;
+  background:var(--surface-2);display:flex;flex-direction:column}
+.chatdock .clist .cadd{display:flex;justify-content:space-between;align-items:center;
+  padding:.35rem .5rem;border-bottom:1px solid var(--line);font-size:var(--fs-11);color:var(--dim)}
+.clitem{padding:.45rem .55rem;cursor:pointer;border-bottom:1px solid var(--line);
+  position:relative;display:flex;gap:.4rem;align-items:flex-start}
+.clitem:hover{background:var(--surface)}
+.clitem.on{background:var(--sel)}
+.clitem .cm{flex:1;min-width:0}
+.clitem .cname{font-weight:600;font-size:var(--fs-12);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.clitem .cprev{color:var(--dim);font-size:var(--fs-11);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.clitem .cdot{width:6px;height:6px;border-radius:50%;background:var(--brand);margin-top:.35rem;
+  flex:0 0 auto}
+.clitem .cx{opacity:0;border:0;background:none;color:var(--dim);cursor:pointer;font-size:12px;
+  line-height:1;padding:0 .1rem}
+.clitem:hover .cx{opacity:.7}
+.clitem .cx:hover{opacity:1;color:var(--bad)}
+.chatdock .cmain{display:flex;flex-direction:column;min-height:0;min-width:0}
+.chatdock .chead{padding:.4rem .7rem;border-bottom:1px solid var(--line);font-size:var(--fs-12);
+  display:flex;gap:.4rem;align-items:center}
+.chatdock .body{flex:1;overflow:auto;min-height:0;padding:.65rem .8rem;display:flex;
+  flex-direction:column;gap:.1rem}
 .chatdock .cf{border-top:1px solid var(--line);padding:.5rem;display:flex;gap:.4rem}
+
+/* graph canvas */
+.gwrap{position:relative;height:calc(100vh - 320px);min-height:420px;border:1px solid var(--line);
+  border-radius:10px;overflow:hidden;cursor:grab;background-color:var(--surface);
+  background-image:radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 0);
+  background-size:22px 22px}
+.gwrap svg{display:block;width:100%;height:100%}
+.gzoom{position:absolute;right:.55rem;bottom:.5rem;font-size:var(--fs-11);color:var(--dim);
+  background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:.05rem .45rem;
+  pointer-events:none}
+.gnode:hover rect:first-of-type{filter:brightness(.98)}
 
 /* artifacts tree */
 .tnode{padding:.2rem .35rem;border-radius:5px;font-size:var(--fs-12);cursor:pointer;
@@ -331,9 +358,11 @@ pre.code{max-height:32rem}
   <div class="crumbs" id="crumbs"></div>
   <span class="live" id="live"></span>
   <span class="spacer"></span>
-  <button class="btn btn-ghost btn-sm btn-circle" id="bell" title="Notifications" onclick="toggleNotifs()">◔
-    <span id="bellBadge" style="display:none"></span></button>
-  <button class="btn btn-ghost btn-sm btn-circle" id="chatbtn" title="Ask the planner" onclick="toggleChat()">✦</button>
+  <button class="btn btn-ghost btn-sm gap-1" id="bell" onclick="toggleNotifs()">
+    <span style="font-size:14px">◔</span><span>Alerts</span>
+    <span id="bellBadge" class="badge badge-xs badge-primary" style="display:none"></span></button>
+  <button class="btn btn-ghost btn-sm gap-1" id="chatbtn" onclick="toggleChat()">
+    <span style="font-size:14px">✦</span><span>Ask</span></button>
   <button class="btn btn-ghost btn-sm btn-circle" id="theme" title="Light / dark" onclick="toggleTheme()">◐</button>
   <button class="btn btn-ghost btn-sm btn-circle" id="gear" title="Menu" onclick="toggleMenu()">⋯</button>
 </header>
@@ -446,16 +475,54 @@ async function openNotif(i) {
 }
 
 /* ---------- planner chat (overview card + dock, per-engagement) ---------- */
+let TITLES = JSON.parse(localStorage.getItem('titan-chat-titles') || '{}');
+function saveTitles() { localStorage.setItem('titan-chat-titles', JSON.stringify(TITLES)); }
+
 function thread(taskId) {
   const id = taskId || S.task;
-  if (!CHAT[id]) CHAT[id] = {msgs: [], busy: false, seen: 0};
+  if (!CHAT[id]) CHAT[id] = {msgs: [], busy: false, seen: 0, title: TITLES[id] || '', custom: !!TITLES[id]};
+  if (!CHAT[id].title && TITLES[id]) CHAT[id].title = TITLES[id];
   return CHAT[id];
+}
+
+function chatTitle(id) {
+  const th = thread(id);
+  if (th.title) return th.title;
+  const t = (S.tasks || []).find(x => x.id === id) || {};
+  return (t.title || t.goal || 'Engagement #' + id).slice(0, 48);
+}
+
+function autoTitle(id, text) {
+  const th = thread(id);
+  if (th.custom) return;
+  const clean = (text || '').replace(/\s+/g, ' ').trim().replace(/[?.!]+$/, '');
+  if (!clean) return;
+  let title = clean.slice(0, 48);
+  if (clean.length > 48) title = title.slice(0, title.lastIndexOf(' ')) + '…';
+  title = title.charAt(0).toUpperCase() + title.slice(1);
+  th.title = title;
+  TITLES[id] = title;
+  saveTitles();
+}
+
+async function renameChat(id) {
+  const cur = chatTitle(id);
+  const v = await modal({title: 'Rename conversation', ok: 'Save',
+    fields: [{id: 'title', label: 'Title', value: cur}]});
+  if (!v) return;
+  const th = thread(id);
+  th.title = (v.title || '').trim() || cur;
+  th.custom = true;
+  TITLES[id] = th.title;
+  saveTitles();
+  renderChat();
 }
 
 function pushMsg(taskId, role, text) {
   const th = thread(taskId);
   th.msgs.push({role: role, text: text, ts: Date.now()});
   if (th.msgs.length > 80) th.msgs = th.msgs.slice(-80);
+  if (role === 'me') autoTitle(taskId, text);
 }
 
 function fmtClock(ts) {
@@ -531,26 +598,23 @@ function toggleChat() {
   setTimeout(() => { const el = $('#chatText'); if (el) el.focus(); }, 50);
 }
 
-function chatTabs() {
-  const ids = [...new Set([...Object.keys(CHAT).map(Number), S.task, S.chatTask].filter(Boolean))]
-    .sort((a, b) => a - b);
-  return `<div class="ctabs">
-    <div class="tabs tabs-boxed tabs-xs" style="flex:1">
-      ${ids.map(id => {
-        const th = thread(id);
-        const t = (S.tasks || []).find(x => x.id === id) || {};
-        const unread = th.msgs.filter(m => m.ts > th.seen).length && id !== S.chatTask;
-        return `<button class="tab ${id === S.chatTask ? 'tab-active' : ''}"
-          onclick="switchChat(${id})" title="${esc(t.title || t.goal || '')}">
-          #${id}${unread ? '<i class="cdot"></i>' : ''}
-          <span class="tabx" onclick="event.stopPropagation(); closeChatTab(${id})" title="Close">×</span>
-        </button>`;
-      }).join('')}
-    </div>
-    <div style="position:relative">
-      <button class="btn btn-ghost btn-xs" onclick="addChatTab()" title="Open another engagement">＋</button>
-      <div id="chatAddMenu"></div>
-    </div></div>`;
+function chatList(activeId) {
+  const ids = [...new Set([...Object.keys(CHAT).map(Number), S.task])].sort((a, b) => a - b);
+  return ids.map(id => {
+    const th = thread(id);
+    const t = (S.tasks || []).find(x => x.id === id) || {};
+    const last = th.msgs.length ? th.msgs[th.msgs.length - 1].text : 'no messages yet';
+    const unread = th.msgs.filter(m => m.ts > th.seen).length && id !== activeId;
+    return `<div class="clitem ${id === activeId ? 'on' : ''}" onclick="switchChat(${id})"
+        ondblclick="event.stopPropagation(); renameChat(${id})" title="Double-click to rename">
+      ${unread ? '<i class="cdot"></i>' : ''}
+      <div class="cm">
+        <div class="cname">${esc(chatTitle(id))}</div>
+        <div class="cprev">#${id} · ${esc(last.slice(0, 46))}</div>
+      </div>
+      <button class="cx" title="Close" onclick="event.stopPropagation(); closeChatTab(${id})">×</button>
+    </div>`;
+  }).join('');
 }
 
 function addChatTab() {
@@ -559,11 +623,10 @@ function addChatTab() {
   if (host.innerHTML) { host.innerHTML = ''; return; }
   const open = new Set(Object.keys(CHAT).map(Number));
   const rest = (S.tasks || []).filter(t => !open.has(t.id));
-  host.innerHTML = `<div class="menu menu-sm dropdown-content bg-base-100 rounded-box border border-base-300"
-      style="position:absolute;right:0;top:1.4rem;z-index:90;width:15rem;padding:.3rem">
-    ${rest.length ? rest.map(t => `<li><a onclick="openChatTab(${t.id})">
-      <b>#${t.id}</b> <span class="truncate">${esc(t.title || t.goal || '')}</span></a></li>`).join('')
-      : '<li><a class="disabled">every engagement is open</a></li>'}
+  host.innerHTML = `<div class="popmenu" style="right:auto;left:.4rem;top:2.2rem;width:13rem;z-index:95">
+    ${rest.length ? rest.map(t => `<button onclick="openChatTab(${t.id})">
+      <b>#${t.id}</b> ${esc((t.title || t.goal || '').slice(0, 28))}</button>`).join('')
+      : '<div class="muted">Every engagement is open</div>'}
   </div>`;
 }
 
@@ -581,26 +644,45 @@ function closeChatTab(id) {
   renderChatCard();
 }
 
-function switchChat(id) { S.chatTask = id; thread(id).seen = Date.now(); renderChat(); }
+function switchChat(id) {
+  S.chatTask = id;
+  thread(id).seen = Date.now();
+  renderChat();
+}
 
 function renderChat() {
   const host = $('#chatHost');
   if (!host) return;
   const id = S.chatTask || S.task;
   const th = thread(id);
+  const task = (S.tasks || []).find(x => x.id === id) || (S.data && S.data.task) || {};
   host.innerHTML = `<div class="chatdock">
-    <div class="ch"><span>Planner · <b>#${id}</b></span>
-      <button class="iconbtn" onclick="toggleChat()">×</button></div>
-    ${chatTabs()}
-    <div class="body" id="chatBody">${chatBubbles(id)}
-      ${th.busy ? '<div class="chat chat-start"><div class="chat-bubble"><span class="loading loading-dots loading-sm"></span></div></div>' : ''}</div>
-    <div class="cf">
-      <div class="join w-full">
-        <input id="chatText" class="input input-sm input-bordered join-item flex-1"
-          placeholder="ask about #${id}…"
-          onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat('dock')}">
-        <button class="btn btn-primary btn-sm join-item" onclick="sendChat('dock')"
-          ${th.busy ? 'disabled' : ''}>Send</button>
+    <div class="ch"><span>Planner chat</span>
+      <button class="btn btn-ghost btn-xs" onclick="toggleChat()">Close</button></div>
+    <div class="cbody">
+      <aside class="clist">
+        <div class="cadd"><span>Engagements</span>
+          <button class="btn btn-ghost btn-xs" onclick="addChatTab()" title="Open another engagement">＋</button></div>
+        <div id="chatAddMenu" style="position:relative"></div>
+        ${chatList(id)}
+      </aside>
+      <div class="cmain">
+        <div class="chead"><b>${esc(chatTitle(id))}</b>
+          <span class="hint" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            #${id}</span>
+          <button class="btn btn-ghost btn-xs" onclick="renameChat(${id})" title="Rename">✎</button>
+          <span class="chip s-${esc(task.status || 'open')}">${esc(task.status || 'open')}</span></div>
+        <div class="body" id="chatBody">${chatBubbles(id)}
+          ${th.busy ? '<div class="chat chat-start"><div class="chat-bubble"><span class="loading loading-dots loading-sm"></span></div></div>' : ''}</div>
+        <div class="cf">
+          <div class="join w-full">
+            <input id="chatText" class="input input-sm input-bordered join-item flex-1"
+              placeholder="ask about #${id}…"
+              onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat('dock')}">
+            <button class="btn btn-primary btn-sm join-item" onclick="sendChat('dock')"
+              ${th.busy ? 'disabled' : ''}>Send</button>
+          </div>
+        </div>
       </div>
     </div></div>`;
   const body = $('#chatBody');
@@ -1016,8 +1098,8 @@ function tabOverview(d) {
           <div class="avatar placeholder">
             <div class="w-7 rounded-full bg-primary text-primary-content"><span class="text-xs">P</span></div></div>
           <div>
-            <div style="font-weight:600;font-size:var(--fs-15)">Planner</div>
-            <div class="hint" style="margin-top:-.15rem">top funnel · reads the live graph</div>
+            <div style="font-weight:600;font-size:var(--fs-15)">${esc(chatTitle(d.task.id))}</div>
+            <div class="hint" style="margin-top:-.15rem">planner · reads the live graph</div>
           </div>
         </div>
         <span class="badge badge-sm badge-ghost">${(thread(d.task.id).msgs || []).length} msg</span>
@@ -1797,7 +1879,8 @@ async function loadGraph() {
   S.graph = await api('/api/graph?task=' + S.task);
   if (S.tab !== 'graph') return;
   $('#pane').innerHTML = graphHtml(S.graph);
-  graphApply();
+  graphBind();
+  if (!S.graphView) graphFit(); else graphApply();
 }
 
 function graphHtml(g) {
@@ -1808,6 +1891,8 @@ function graphHtml(g) {
   if (S.graphKind) nodes = nodes.filter(n => n.kind === S.graphKind);
   const keep = new Set(nodes.map(n => n.id));
   const edges = (g.edges || []).filter(e => keep.has(e.src) && keep.has(e.dst));
+
+  // ---- layout: levels from provenance, wrapped so the graph grows sideways, not down
   const level = {}; const kids = {};
   edges.forEach(e => (kids[e.src] = kids[e.src] || []).push(e.dst));
   const roots = nodes.filter(n => n.kind === 'begin' || !edges.some(e => e.dst === n.id));
@@ -1817,15 +1902,22 @@ function graphHtml(g) {
     (kids[id] || []).forEach(k => { if (level[k] === undefined) { level[k] = lv + 1; q.push([k, lv + 1]); } });
   }
   nodes.forEach(n => { if (level[n.id] === undefined) level[n.id] = 0; });
+
+  const W = 215, H = 58, GX = 46, GY = 14, PER_COL = 6, PAD = 40;
   const cols = {}; nodes.forEach(n => (cols[level[n.id]] = cols[level[n.id]] || []).push(n));
-  const W = 290, H = 78, GX = 76, GY = 16, PAD = 20;
-  const maxLevel = Math.max(0, ...Object.keys(cols).map(Number));
-  const height = PAD * 2 + Math.max(...Object.values(cols).map(c => c.length), 1) * (H + GY);
-  const width = PAD * 2 + (maxLevel + 1) * (W + GX);
-  const pos = {};
-  Object.keys(cols).forEach(lv => cols[lv].forEach((n, i) => {
-    pos[n.id] = {x: PAD + Number(lv) * (W + GX), y: PAD + i * (H + GY)};
-  }));
+  const layout = {};
+  let x = PAD;
+  Object.keys(cols).sort((a, b) => a - b).forEach(lv => {
+    const items = cols[lv];
+    const chunks = Math.ceil(items.length / PER_COL) || 1;
+    items.forEach((n, i) => {
+      const chunk = Math.floor(i / PER_COL), row = i % PER_COL;
+      layout[n.id] = {x: x + chunk * (W + 18), y: PAD + row * (H + GY)};
+    });
+    x += chunks * (W + 18) + GX;
+  });
+  S.graphLayout = layout;
+  const pos = id => (S.graphPos && S.graphPos[id]) || layout[id] || {x: 0, y: 0};
 
   const css = getComputedStyle(document.documentElement);
   const v = (n, f) => (css.getPropertyValue(n) || f).trim();
@@ -1844,26 +1936,23 @@ function graphHtml(g) {
   };
   const liveSet = new Set(nodes.filter(n => n.state === 'running' && active).map(n => n.id));
 
-  let svg = `<svg viewBox="0 0 ${width} ${height}" id="gsvg" preserveAspectRatio="xMinYMin meet"
-      style="width:100%;height:34rem;display:block;cursor:grab;touch-action:none"
-      onwheel="graphWheel(event)" onmousedown="graphDown(event)"
-      font-family="-apple-system,Segoe UI,Roboto,sans-serif">`;
-  edges.forEach(e => {
-    const a = pos[e.src], b = pos[e.dst]; if (!a || !b) return;
-    const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
+  let edgesSvg = '';
+  edges.forEach((e, i) => {
+    const a = pos(e.src), b = pos(e.dst); if (!a || !b) return;
     const hot = liveSet.has(e.src) || liveSet.has(e.dst);
-    svg += `<path class="${hot ? 'live-edge' : ''}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"
-      fill="none" stroke="${hot ? brand : line}" stroke-opacity="${hot ? 1 : .85}" stroke-width="${hot ? 1.9 : 1.4}"/>`;
+    edgesSvg += `<path class="gedge ${hot ? 'live-edge' : ''}" data-i="${i}" data-src="${e.src}" data-dst="${e.dst}"
+      d="${gnodePath(a, b)}" fill="none" stroke="${hot ? brand : line}"
+      stroke-opacity="${hot ? 1 : .8}" stroke-width="${hot ? 1.9 : 1.3}"/>`;
   });
+
+  let nodesSvg = '';
   nodes.forEach(n => {
-    const p = pos[n.id];
+    const p = pos(n.id);
     const border = stateColour(n);
     const sel = n.id === S.nodeSel;
     const live = liveSet.has(n.id);
     const label = (n.label || '').replace(/\s+/g, ' ').trim() || ('(' + n.kind + ')');
-    const lines = [];
-    let rest = label;
-    const max = 42;
+    const lines = []; let rest = label; const max = 30;
     while (rest && lines.length < 3) {
       if (rest.length <= max) { lines.push(rest); rest = ''; break; }
       let cut = rest.lastIndexOf(' ', max);
@@ -1871,26 +1960,22 @@ function graphHtml(g) {
       lines.push(rest.slice(0, cut).trim());
       rest = rest.slice(cut).trim();
     }
-    if (rest && lines.length) {
-      lines[lines.length - 1] = lines[lines.length - 1].replace(/\s*\S*$/, '') + '…';
-    }
-    const stateText = live ? 'running'
-      : (n.state === 'running' ? 'stale' : (n.state && n.state !== 'open' ? n.state : ''));
-    svg += `<g class="${live ? 'live-node' : ''}" style="cursor:pointer" onclick="showNode(${n.id})">
+    if (rest && lines.length) lines[lines.length - 1] = lines[lines.length - 1].replace(/\s*\S*$/, '') + '…';
+    const stateText = live ? 'running' : (n.state === 'running' ? 'stale' : (n.state && n.state !== 'open' ? n.state : ''));
+    nodesSvg += `<g class="gnode ${live ? 'live-node' : ''}" data-id="${n.id}"
+        transform="translate(${p.x},${p.y})" style="cursor:grab">
       <title>${esc(n.kind)} #${n.id} · ${esc(n.state || '')} — ${esc(label)}</title>
-      <rect x="${p.x}" y="${p.y}" width="${W}" height="${H}" rx="7" fill="${surface}"
+      <rect width="${W}" height="${H}" rx="8" fill="${surface}"
         stroke="${sel ? brand : border}" stroke-width="${sel ? 2.6 : (live ? 2.2 : 1.3)}"/>
-      <rect x="${p.x}" y="${p.y}" width="4" height="${H}" rx="2" fill="${border}"/>
-      <text x="${p.x + 12}" y="${p.y + 15}" fill="${dim}" font-size="11">${esc(n.kind)} #${n.id}${
-        stateText ? ' · ' + esc(stateText) : ''}</text>
-      <text x="${p.x + 12}" y="${p.y + 36}" fill="${fg}" font-size="12.5">${esc(lines[0] || '')}</text>
-      <text x="${p.x + 12}" y="${p.y + 53}" fill="${fg}" font-size="12.5">${esc(lines[1] || '')}</text>
-      <text x="${p.x + 12}" y="${p.y + 70}" fill="${fg}" font-size="12.5">${esc(lines[2] || '')}</text>
-      ${live ? `<circle cx="${p.x + W - 12}" cy="${p.y + 12}" r="4" fill="${brand}">
+      <rect width="4" height="${H}" rx="2" fill="${border}"/>
+      <text x="12" y="14" fill="${dim}" font-size="10">${esc(n.kind)} #${n.id}${stateText ? ' · ' + esc(stateText) : ''}</text>
+      <text x="12" y="29" fill="${fg}" font-size="11.5">${esc(lines[0] || '')}</text>
+      <text x="12" y="43" fill="${fg}" font-size="11.5">${esc(lines[1] || '')}</text>
+      <text x="12" y="55" fill="${dim}" font-size="10.5">${esc(lines[2] || '')}</text>
+      ${live ? `<circle cx="${W - 12}" cy="13" r="4" fill="${brand}">
         <animate attributeName="opacity" values="1;0.2;1" dur="1.4s" repeatCount="indefinite"/></circle>` : ''}
       </g>`;
   });
-  svg += '</svg>';
 
   return `<div class="filters">
       ${kinds.map(k => `<span class="chip ${S.graphKind === k ? 'on' : ''}"
@@ -1899,73 +1984,155 @@ function graphHtml(g) {
         liveSet.size ? ` · <b style="color:var(--brand)">${liveSet.size} running</b>` : ''}${
         active ? ' · live' : ''}</span>
       <span style="flex:1"></span>
-      <button class="sm" onclick="graphZoom(-1)">−</button>
-      <button class="sm" onclick="graphZoom(1)">+</button>
-      <button class="sm" onclick="graphFit()">Fit</button>
-      <button class="sm ghost" onclick="loadGraph()">Refresh</button></div>
+      <button class="btn btn-xs btn-ghost" onclick="graphZoom(-1)" title="Zoom out">−</button>
+      <button class="btn btn-xs btn-ghost" onclick="graphZoom(1)" title="Zoom in">＋</button>
+      <button class="btn btn-xs btn-ghost" onclick="graphFit()" title="Fit to window">Fit</button>
+      <button class="btn btn-xs btn-ghost" onclick="graphReset()" title="Forget dragged positions">Re-layout</button>
+      <button class="btn btn-xs btn-ghost" onclick="loadGraph()">Refresh</button></div>
     <div class="hint" style="margin:-.2rem 0 .5rem">legend:
       <span class="chip" style="border-color:var(--brand)">running</span>
       <span class="chip" style="border-color:var(--ok)">done / met</span>
       <span class="chip" style="border-color:var(--warn)">exhausted / stale</span>
       <span class="chip" style="border-color:var(--bad)">blocked / failed</span>
       <span class="chip">queued</span>
-      · drag to pan, scroll to zoom${active ? '' : ' · nothing is running right now'}</div>
-    <div id="graphwrap" style="overflow:hidden;border:1px solid var(--line);border-radius:10px;
-      background:var(--surface)" data-w="${width}" data-h="${height}">${svg}</div>
+      · drag the background or a node · scroll to zoom · double-click to fit${active ? '' : ' · nothing is running'}</div>
+    <div id="graphwrap" class="gwrap">
+      <svg id="gsvg" width="100%" height="100%">
+        <g id="gstage">${edgesSvg}${nodesSvg}</g>
+      </svg>
+      <div class="gzoom"><span id="gzoomval">100%</span></div>
+    </div>
     <div id="nodedetail" style="margin-top:.6rem">${S.nodeSel ? '' : '<p class="hint">Select a node for its payload.</p>'}</div>`;
 }
 
-let GDRAG = null;
+function gnodePath(a, b) {
+  const W = 215, H = 58;
+  const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
+  return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+}
+
 function graphView() {
   if (!S.graphView) S.graphView = {k: 1, x: 0, y: 0};
   return S.graphView;
 }
+
 function graphApply() {
-  const svg = $('#gsvg'); if (!svg) return;
-  const wrap = $('#graphwrap');
-  const W = Number(wrap.dataset.w), H = Number(wrap.dataset.h);
+  const stage = $('#gstage'); if (!stage) return;
   const v = graphView();
-  svg.setAttribute('viewBox', `${v.x} ${v.y} ${W / v.k} ${H / v.k}`);
+  stage.setAttribute('transform', `translate(${v.x},${v.y}) scale(${v.k})`);
+  const lbl = $('#gzoomval');
+  if (lbl) lbl.textContent = Math.round(v.k * 100) + '%';
 }
+
 function graphZoom(dir) {
   const v = graphView();
-  v.k = Math.max(0.3, Math.min(4, v.k * (dir > 0 ? 1.25 : 0.8)));
+  const wrap = $('#graphwrap');
+  const cx = (wrap ? wrap.clientWidth : 800) / 2, cy = (wrap ? wrap.clientHeight : 500) / 2;
+  graphZoomAt(dir > 0 ? 1.25 : 0.8, cx, cy);
+}
+
+function graphZoomAt(factor, cx, cy) {
+  const v = graphView();
+  const k = Math.max(0.15, Math.min(4, v.k * factor));
+  v.x = cx - (cx - v.x) * (k / v.k);
+  v.y = cy - (cy - v.y) * (k / v.k);
+  v.k = k;
   graphApply();
 }
-function graphFit() { S.graphView = {k: 1, x: 0, y: 0}; graphApply(); }
+
+function graphFit() {
+  const layout = S.graphLayout || {};
+  const ids = Object.keys(layout);
+  if (!ids.length) return;
+  const W = 215, H = 58, pad = 60;
+  let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+  ids.forEach(id => {
+    const p = (S.graphPos && S.graphPos[id]) || layout[id];
+    minx = Math.min(minx, p.x); miny = Math.min(miny, p.y);
+    maxx = Math.max(maxx, p.x + W); maxy = Math.max(maxy, p.y + H);
+  });
+  const wrap = $('#graphwrap');
+  const vw = wrap ? wrap.clientWidth : 1000, vh = wrap ? wrap.clientHeight : 600;
+  const k = Math.max(0.15, Math.min(1.4, Math.min((vw - pad * 2) / (maxx - minx), (vh - pad * 2) / (maxy - miny))));
+  S.graphView = {k, x: (vw - (maxx - minx) * k) / 2 - minx * k, y: (vh - (maxy - miny) * k) / 2 - miny * k};
+  graphApply();
+}
+
+function graphReset() {
+  S.graphPos = {};
+  S.graphView = null;
+  if (S.tab === 'graph') { $('#pane').innerHTML = graphHtml(S.graph); graphFit(); }
+}
+
 function graphWheel(ev) {
   ev.preventDefault();
-  const v = graphView();
   const wrap = $('#graphwrap');
-  const W = Number(wrap.dataset.w), H = Number(wrap.dataset.h);
-  const rect = $('#gsvg').getBoundingClientRect();
-  const fx = (ev.clientX - rect.left) / rect.width, fy = (ev.clientY - rect.top) / rect.height;
-  const wx = v.x + fx * (W / v.k), wy = v.y + fy * (H / v.k);
-  v.k = Math.max(0.3, Math.min(6, v.k * (ev.deltaY < 0 ? 1.15 : 0.87)));
-  v.x = wx - fx * (W / v.k);
-  v.y = wy - fy * (H / v.k);
-  graphApply();
+  if (!wrap) return;
+  const r = wrap.getBoundingClientRect();
+  graphZoomAt(ev.deltaY < 0 ? 1.15 : 0.87, ev.clientX - r.left, ev.clientY - r.top);
 }
-function graphDown(ev) {
+
+function graphBind() {
+  const wrap = $('#graphwrap');
+  if (!wrap) return;
+  wrap.addEventListener('wheel', graphWheel, {passive: false});
+  wrap.addEventListener('mousedown', graphMouseDown);
+  wrap.addEventListener('dblclick', graphFit);
+}
+
+let GPAN = null;
+function graphMouseDown(ev) {
+  const node = ev.target.closest('.gnode');
+  if (node) { graphNodeDown(ev, node); return; }
   const v = graphView();
-  GDRAG = {x: ev.clientX, y: ev.clientY, vx: v.x, vy: v.y};
-  const svg = $('#gsvg'); svg.style.cursor = 'grabbing';
+  GPAN = {sx: ev.clientX, sy: ev.clientY, vx: v.x, vy: v.y, moved: false};
+  const wrap = $('#graphwrap');
+  wrap.style.cursor = 'grabbing';
   const move = e => {
-    if (!GDRAG) return;
-    if (Math.abs(e.clientX - GDRAG.x) + Math.abs(e.clientY - GDRAG.y) > 4) window.__graphDragged = true;
-    const wrap = $('#graphwrap');
-    const W = Number(wrap.dataset.w);
-    const rect = svg.getBoundingClientRect();
-    const dvx = (e.clientX - GDRAG.x) * (W / v.k) / rect.width;
-    const dvy = (e.clientY - GDRAG.y) * (W / v.k) / rect.width;
-    v.x = GDRAG.vx - dvx; v.y = GDRAG.vy - dvy;
+    if (!GPAN) return;
+    const dx = e.clientX - GPAN.sx, dy = e.clientY - GPAN.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 3) GPAN.moved = true;
+    v.x = GPAN.vx + dx; v.y = GPAN.vy + dy;
     graphApply();
   };
   const up = () => {
-    GDRAG = null; svg.style.cursor = 'grab';
+    GPAN = null; wrap.style.cursor = 'grab';
     window.removeEventListener('mousemove', move);
     window.removeEventListener('mouseup', up);
   };
+  window.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', up);
+}
+
+function graphNodeDown(ev, nodeEl) {
+  ev.stopPropagation();
+  const id = Number(nodeEl.dataset.id);
+  const v = graphView();
+  const start = {...(S.graphPos && S.graphPos[id] || S.graphLayout[id])};
+  const sx = ev.clientX, sy = ev.clientY;
+  let moved = false;
+  const el = nodeEl;
+  const move = e => {
+    const dx = (e.clientX - sx) / v.k, dy = (e.clientY - sy) / v.k;
+    if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+    const p = {x: start.x + dx, y: start.y + dy};
+    (S.graphPos = S.graphPos || {})[id] = p;
+    el.setAttribute('transform', `translate(${p.x},${p.y})`);
+    const wrap = $('#graphwrap');
+    wrap.querySelectorAll(`.gedge[data-src="${id}"], .gedge[data-dst="${id}"]`).forEach(path => {
+      const src = Number(path.dataset.src), dst = Number(path.dataset.dst);
+      const a = (S.graphPos && S.graphPos[src]) || S.graphLayout[src];
+      const b = (S.graphPos && S.graphPos[dst]) || S.graphLayout[dst];
+      if (a && b) path.setAttribute('d', gnodePath(a, b));
+    });
+  };
+  const up = () => {
+    el.style.cursor = 'grab';
+    window.removeEventListener('mousemove', move);
+    window.removeEventListener('mouseup', up);
+    if (!moved) showNode(id);
+  };
+  el.style.cursor = 'grabbing';
   window.addEventListener('mousemove', move);
   window.addEventListener('mouseup', up);
 }
