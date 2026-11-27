@@ -406,7 +406,7 @@ let S = {tasks: [], task: 0, data: null, tab: 'overview', view: 'task',
          graph: null, nodeSel: 0, models: [], lastSig: '', findSev: '', findStatus: '',
          findQ: '', actWorker: '', actKind: '', graphKind: '', expanded: {},
          lastResult: {}, scopeInfo: null, commands: null, artifacts: null, artPath: '', artText: '',
-         artMode: 'files', dockOpen: false};
+         artMode: 'files', dockOpen: false, actAll: null};
 let SEEN = null;
 const TABS = [['overview','Overview'],['scope','Scope'],['commands','Commands'],
               ['enumeration','Enumeration'],['findings','Findings'],['artifacts','Artifacts'],
@@ -926,7 +926,8 @@ function diffTaskCounts() {
 
 async function selectTask(id) {
   S.task = id; S.view = 'task'; S.nodeSel = 0; S.expanded = {}; S.trafficId = 0;
-  S.chatTask = id; thread(id).seen = Date.now();
+  S.scopeInfo = null; S.commands = null; S.artifacts = null; S.artPath = ''; S.artText = '';
+  S.actAll = null; S.chatTask = id; thread(id).seen = Date.now();
   await loadTasks();
   await refresh(true);
   await loadLive();
@@ -1284,7 +1285,9 @@ function renderLive(a) {
 /* ---------- scope ---------- */
 async function loadScope() {
   if (!S.task) return;
-  S.scopeInfo = await api('/api/scope?task=' + S.task);
+  const info = await api('/api/scope?task=' + S.task);
+  if (info.error || info.task !== S.task) return;      // stale response for another engagement
+  S.scopeInfo = info;
   if (S.tab !== 'scope') return;
   const pane = $('#pane'); if (!pane) return;
   pane.innerHTML = tabScope(S.data, S.scopeInfo);
@@ -1303,6 +1306,7 @@ function scopeCovers(entries, host) {
 }
 
 function tabScope(d, info) {
+  if (info && info.task && info.task !== d.task.id) info = null;   // never show another task's policy
   info = info || S.scopeInfo || {entries: (d.scope || {}).entries || [],
     candidates: (d.scope || {}).pending || [], policy: (d.scope || {}).policy || {},
     resolved: {}, matches: {}};
@@ -1383,6 +1387,9 @@ function tabScope(d, info) {
         <span>Any host the run discovers <span class="hint">(hands-off; still logged)</span></span></label>
       <div class="hint" style="margin-top:.3rem">Everything not covered waits for you here.
         Auto-approvals are tagged in the audit log.</div>
+      ${(policy.auto_rules || []).length ? `<div class="hint" style="margin-top:.35rem">
+        always allowed: ${(policy.auto_rules || []).map(r => `<span class="chip">${esc(r)}</span>`).join(' ')}
+        <button class="btn btn-ghost btn-xs" onclick="clearAutoRules()">clear</button></div>` : ''}
 
       <hr>
       <h3 style="margin:0 0 .4rem;font-size:var(--fs-15)">Excluded</h3>
@@ -1467,6 +1474,8 @@ function tabCommands(d, info) {
           </div>
           <div class="row">
             <button class="pri sm" onclick="decideCommand(${c.id}, true)">Approve</button>
+            <button class="sm" onclick="decideCommand(${c.id}, true, '${esc(c.rule || '').replace(/'/g, "&#39;")}')"
+              title="Approve and stop asking for this kind of command">Always allow this kind</button>
             <button class="sm" onclick="decideCommand(${c.id}, false)">Reject</button></div>
         </div></div>`).join('')
       : `<div class="empty"><b>Nothing waiting</b>Commands that need a decision appear here;
@@ -1481,11 +1490,18 @@ function tabCommands(d, info) {
       </table></div>` : ''}`;
 }
 
-async function decideCommand(id, approve) {
-  const j = await api('/api/commands/decide', {id: id, approve: approve});
+async function decideCommand(id, approve, alwaysRule) {
+  const j = await api('/api/commands/decide', {id: id, approve: approve,
+    always: !!alwaysRule, rule: alwaysRule || ''});
   if (j.error) { toast(j.error, 'err'); return; }
   toast((approve ? 'Approved — the worker can repeat the command' : 'Rejected') );
   await refresh(true); await loadCommands();
+}
+
+async function clearAutoRules() {
+  const j = await api('/api/scope/policy', {task: S.task, clear_rules: true});
+  if (j.error) { toast(j.error, 'err'); return; }
+  toast('Always-allow rules cleared'); await loadCommands();
 }
 
 async function setCommandPolicy(on) {
@@ -1774,7 +1790,18 @@ function artifactViewer() {
 
 async function loadArtifacts() {
   if (!S.task) return;
-  S.artifacts = await api('/api/artifacts?task=' + S.task);
+  const prev = S.artifacts;
+  const j = await api('/api/artifacts?task=' + S.task);
+  if (j.error || !Array.isArray(j.tree)) {
+    if (prev && (prev.tree || []).length) { S.artifacts = prev; }   // keep showing what we had
+    else if (S.tab === 'artifacts') {
+      const pane = $('#pane');
+      if (pane) pane.innerHTML = `<div class="empty"><b>Could not read the engagement folder</b>
+        ${esc((j && j.error) || 'no files returned')}</div>`;
+    }
+    return;
+  }
+  S.artifacts = j;
   if (S.artMode && S.artMode !== 'files') { if (S.tab === 'artifacts') loadTraffic(); return; }
   if (S.tab !== 'artifacts') return;
   const pane = $('#pane'); if (!pane) return;
@@ -1867,8 +1894,16 @@ async function copyTraffic(id) {
 }
 
 /* ---------- activity ---------- */
+async function loadAllActivity() {
+  const j = await api('/api/activity?task=' + S.task + '&limit=20000');
+  if (j.error) { toast(j.error, 'err'); return; }
+  S.actAll = j.activity || [];
+  toast(S.actAll.length + ' events loaded');
+  setTab('activity');
+}
+
 function tabActivity(d) {
-  const all = d.activity || [];
+  const all = (S.actAll && S.actAll.length) ? S.actAll : (d.activity || []);
   const workers = [...new Set(all.map(a => a.worker || ''))].filter(Boolean).sort();
   const kinds = [...new Set(all.map(a => a.kind || ''))].filter(Boolean).sort();
   let rows = all.slice();
@@ -1884,8 +1919,12 @@ function tabActivity(d) {
         <option value="">all kinds</option>
         ${kinds.map(k => `<option ${S.actKind === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
       </select>
-      <span class="hint">${rows.length} events · local time (${esc(localZone())}) · Δ since previous event</span>
-      <span style="flex:1"></span><button class="sm ghost" onclick="refresh(true)">Refresh</button></div>
+      <span class="hint">${rows.length}${S.actAll ? ' of ' + S.actAll.length : ''} events ·
+        local time (${esc(localZone())}) · Δ since previous event</span>
+      <span style="flex:1"></span>
+      <button class="btn btn-xs btn-ghost" onclick="loadAllActivity()">
+        ${S.actAll ? 'Reload full log' : 'Load full log'}</button>
+      <button class="btn btn-xs btn-ghost" onclick="refresh(true)">Refresh</button></div>
     <table style="table-layout:fixed">
     <colgroup><col style="width:3.2rem"><col style="width:6.4rem"><col style="width:4.4rem">
       <col style="width:5rem"><col style="width:8rem"><col></colgroup>

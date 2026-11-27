@@ -533,6 +533,60 @@ class CycleTest(unittest.TestCase):
         reqs = store.command_requests(tid, None)
         self.assertEqual(reqs[0]["state"], "auto")
 
+    def test_code_tokens_never_become_scope(self):
+        from titan.guard import Scope
+        from titan.store import Store
+
+        self.assertFalse(Store.valid_target("domain", "json.load"))
+        self.assertFalse(Store.valid_target("domain", "s.pagesize"))
+        self.assertFalse(Store.valid_target("domain", "scriptresource.axd"))
+        self.assertFalse(Store.valid_target("domain", "a1.out"))
+        self.assertTrue(Store.valid_target("domain", "app.example.com"))
+        self.assertTrue(Store.valid_target("domain", "pelican.local"))
+        self.assertTrue(Store.valid_target("cidr", "10.0.0.0/24"))
+        self.assertTrue(Store.valid_target("url", "http://10.0.0.5:8080/x"))
+
+        tid = self.eng.new_task("junk scope", scope=[{"kind": "domain", "value": "example.com"}])
+        s = self.eng.store
+        s.add_scope(tid, "domain", "python3 - <<'PY'\njson.load(open('x'))\nPY", "operator")
+        s.add_scope(tid, "domain", "nmap -p- 10.13.38.11 -oN out.txt", "operator")
+        entries = {(e["kind"], e["value"]) for e in s.scope(tid)}
+        self.assertIn(("ip", "10.13.38.11"), entries)
+        self.assertNotIn(("domain", "json.load"), entries)
+
+        # a guard refusal must not queue a code token either
+        self.assertEqual(s.add_scope_candidate(tid, "json.load", "bash from w1", "cmd", "x"), 0)
+        self.assertEqual(s.add_scope_candidate(tid, "api.example.com", "bash from w1", "cmd", "x") > 0, True)
+
+    def test_purge_keeps_real_targets(self):
+        tid = self.eng.new_task("purge", scope=[{"kind": "domain", "value": "example.com"}])
+        s = self.eng.store
+        s.x("INSERT INTO task_scope(task_id,kind,value,reason,created_at) VALUES(?,?,?,?,datetime('now'))",
+            (tid, "domain", "json.load", "legacy"))
+        s.x("INSERT INTO task_scope(task_id,kind,value,reason,created_at) VALUES(?,?,?,?,datetime('now'))",
+            (tid, "cidr", "10.20.0.0/16", "legacy"))
+        s.db.commit()
+        s.purge_invalid_scope()
+        values = {e["value"] for e in s.scope(tid)}
+        self.assertNotIn("json.load", values)
+        self.assertIn("10.20.0.0/16", values)
+
+    def test_workers_and_rules_persist_per_task(self):
+        a = self.eng.new_task("workers a")
+        b = self.eng.new_task("workers b")
+        self.eng.set_runtime(a, workers=4)
+        self.eng.set_runtime(b, workers=2)
+        self.assertEqual(self.eng.runtime(a)["workers"], 4)
+        self.assertEqual(self.eng.runtime(b)["workers"], 2)
+        # the value is in the database, so a restarted console reads it back
+        row = self.eng.store.one("SELECT workers FROM explorations WHERE id=?", (a,))
+        self.assertEqual(int(row["workers"]), 4)
+        self.eng.store.set_scope_policy(a, add_rule="state-changing HTTP request")
+        self.assertIn("state-changing HTTP request",
+                      self.eng.store.scope_policy(a)["auto_rules"])
+        self.assertNotIn("state-changing HTTP request",
+                         self.eng.store.scope_policy(b)["auto_rules"])
+
     def test_scope_values_are_normalised(self):
         from titan.store import Store
         cases = [

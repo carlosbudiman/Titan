@@ -393,10 +393,16 @@ class Engine:
 
     # ------------------------------------------------------------------ approval gate
     def runtime(self, task_id: int) -> dict:
-        """Effective live settings for a task (overrides first, env default last)."""
-        return {"workers": int(self.workers_override.get(task_id, self.settings.max_workers)),
-                "mode": self.mode_override.get(task_id)
-                        or (self.store.get_task(task_id)["mode"] if self.store.get_task(task_id) else None)
+        """Effective live settings for a task: override, then the task's saved value."""
+        task = self.store.get_task(task_id)
+        saved = 0
+        if task:
+            try:
+                saved = int(task["workers"] or 0)
+            except (KeyError, TypeError, ValueError):
+                saved = 0
+        return {"workers": int(self.workers_override.get(task_id, saved or self.settings.max_workers)),
+                "mode": self.mode_override.get(task_id) or (task["mode"] if task else None)
                         or "autonomous"}
 
     def set_runtime(self, task_id: int, workers: int | None = None,
@@ -404,6 +410,7 @@ class Engine:
         """Change workers/mode for a run that is already going (or for the next one)."""
         if workers:
             self.workers_override[task_id] = max(1, min(int(workers), 8))
+            self.store.set_task_workers(task_id, self.workers_override[task_id])
         if mode:
             mode = "approval" if mode == "approval" else "autonomous"
             self.mode_override[task_id] = mode
@@ -474,6 +481,7 @@ class Engine:
         hard_cap = rounds or self.settings.max_rounds
         workers = max(1, workers or self.settings.max_workers)
         self.workers_override[task_id] = workers      # the console reflects this immediately
+        self.store.set_task_workers(task_id, workers)
         deadline = (time.time() + self.settings.task_deadline_s) if self.settings.task_deadline_s else 0
         self.clear_stop(task_id)
         self.store.reclaim_running(task_id)   # anything 'running' is from a dead process

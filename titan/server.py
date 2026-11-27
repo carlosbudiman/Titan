@@ -214,6 +214,7 @@ def serve(settings, task_id: int = 0) -> int:
                         host = e["value"].split("://")[-1].split("/")[0].split(":")[0]
                         resolved[e["value"]] = sorted(sc._resolved(host))
                 return self._json({
+                    "task": tid,
                     "entries": entries,
                     "excludes": [e["value"] for e in entries if e["kind"] == "exclude"],
                     "resolved": resolved,
@@ -264,6 +265,13 @@ def serve(settings, task_id: int = 0) -> int:
                                        "mime": "application/octet-stream"})
                 return self._json({"path": rel, "size": size, "text": raw.decode("utf-8", "replace"),
                                    "mime": _mime(target)})
+
+            if path == "/api/activity":
+                tid = self._tid(q)
+                if not store.get_task(tid):
+                    return self._json({"error": f"no task {tid}"}, 404)
+                limit = int((q.get("limit") or [4000])[0] or 4000)
+                return self._json({"activity": store.activity(tid, max(1, min(limit, 20000)))})
 
             if path == "/api/traffic":
                 tid = self._tid(q)
@@ -492,7 +500,9 @@ def serve(settings, task_id: int = 0) -> int:
                                              auto_subdomains=body.get("auto_subdomains"),
                                              auto_same_ip=body.get("auto_same_ip"),
                                              auto_any=body.get("auto_any"),
-                                             auto_commands=body.get("auto_commands"))
+                                             auto_commands=body.get("auto_commands"),
+                                             add_rule=(str(body.get("add_rule") or "").strip() or None),
+                                             clear_rules=bool(body.get("clear_rules")))
                 return self._json({"policy": pol})
 
             if path == "/api/chat":
@@ -511,6 +521,8 @@ def serve(settings, task_id: int = 0) -> int:
                 cid = int(body.get("id") or 0)
                 res = store.decide_command_request(cid, bool(body.get("approve")),
                                                    auto=bool(body.get("auto")))
+                if res and body.get("always") and body.get("rule"):
+                    store.set_scope_policy(res["task"], add_rule=str(body.get("rule")))
                 if not res:
                     return self._json({"error": f"no command request {cid}"}, 404)
                 store.log(res["task"], "operator", "command",

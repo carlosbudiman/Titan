@@ -38,6 +38,26 @@ RE_URL = re.compile(r"https?://([A-Za-z0-9._\-\[\]:]+)", re.I)
 RE_IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 RE_DOMAIN = re.compile(r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}\b")
 
+# suffixes that are file types or code attributes, never a TLD
+CODE_SUFFIX = {
+    "load", "loads", "dump", "dumps", "add", "get", "set", "pop", "items", "keys", "values",
+    "append", "extend", "update", "remove", "sort", "split", "join", "replace", "encode",
+    "decode", "format", "strip", "lower", "upper", "find", "findall", "search", "match",
+    "compile", "groups", "group", "expect", "crc", "pagesize", "properties", "out", "err",
+    "py", "js", "ps1", "psm1", "cs", "vb", "axd", "ashx", "asmx", "svc", "config", "dll",
+    "exe", "so", "php", "aspx", "jsp", "do", "action",
+}
+# suffixes we are willing to treat as a hostname when it is not inside a URL
+TLD = {
+    "com", "net", "org", "io", "co", "dev", "app", "cloud", "info", "biz", "xyz", "site",
+    "online", "tech", "ai", "sh", "me", "tv", "us", "uk", "de", "fr", "nl", "eu", "au",
+    "ca", "jp", "cn", "in", "id", "sg", "my", "ph", "vn", "th", "kr", "br", "mx", "es",
+    "it", "pl", "ru", "se", "no", "fi", "dk", "ch", "at", "be", "cz", "gr", "pt", "tr",
+    "za", "ae", "il", "local", "lan", "internal", "intranet", "corp", "home", "test",
+    "example", "invalid", "localhost", "htb", "thm", "box", "lab", "labs", "svc",
+    "cluster", "consul", "k8s", "docker", "ad", "corp", "dom",
+}
+
 FILE_EXT = {"php", "html", "htm", "js", "mjs", "json", "jsonl", "txt", "aspx", "jsp", "md",
             "py", "sh", "bash", "yaml", "yml", "xml", "log", "conf", "ini", "bak", "sql",
             "zip", "tar", "gz", "tgz", "csv", "png", "jpg", "jpeg", "gif", "svg", "css", "pdf",
@@ -259,11 +279,14 @@ class Scope:
         for m in RE_DOMAIN.finditer(text):
             cand = m.group(0).lower()
             ext = cand.rsplit(".", 1)[-1]
-            if ext in FILE_EXT:
-                continue
+            if ext in FILE_EXT or ext in CODE_SUFFIX or ext not in TLD:
+                continue                      # a file, an attribute path, or not a TLD
             before = text[max(0, m.start() - 8):m.start()]
+            after = text[m.end():m.end() + 1]
             if before.endswith(("/", "@", ".", "-", "_")) or "://" in before:
                 continue
+            if after in ("(", "=", ")", ",", "[", "'", '"'):
+                continue                      # code, not a host
             if not self.allows_host(cand):
                 return False, f"host {cand} is outside the authorized scope", cand
         return True, "", ""
@@ -372,6 +395,11 @@ class Guard:
             if not re.search(pattern, text, re.I):
                 continue
             policy = self.store.scope_policy(self.task_id)
+            if label in (policy.get("auto_rules") or []):
+                cid = self.store.add_command_request(self.task_id, self.worker, tool, text, label)
+                if cid:
+                    self.store.decide_command_request(cid, True, auto=True)
+                return ""
             if policy.get("auto_commands"):
                 cid = self.store.add_command_request(self.task_id, self.worker, tool, text, label)
                 if cid:

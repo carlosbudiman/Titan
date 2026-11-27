@@ -354,12 +354,18 @@ class Store:
             for stmt in ("ALTER TABLE explorations ADD COLUMN workdir TEXT",
                          "ALTER TABLE explorations ADD COLUMN mode TEXT",
                          "ALTER TABLE scope_policy ADD COLUMN auto_any INTEGER NOT NULL DEFAULT 0",
-                         "ALTER TABLE scope_policy ADD COLUMN auto_commands INTEGER NOT NULL DEFAULT 0"):
+                         "ALTER TABLE scope_policy ADD COLUMN auto_commands INTEGER NOT NULL DEFAULT 0",
+                         "ALTER TABLE scope_policy ADD COLUMN auto_rules TEXT NOT NULL DEFAULT '[]'",
+                         "ALTER TABLE explorations ADD COLUMN workers INTEGER"):
                 try:
                     self.db.execute(stmt)
                 except sqlite3.OperationalError:
                     pass
             self.db.commit()
+            try:
+                self.purge_invalid_scope()
+            except Exception:  # noqa: BLE001 - never block startup
+                pass
 
     # ---------------------------------------------------------------- helpers
     def q(self, sql: str, args: Iterable = ()) -> list[sqlite3.Row]:
@@ -408,6 +414,10 @@ class Store:
         self.x("UPDATE explorations SET status=?, updated_at=? WHERE id=?", (status, now(), task_id))
 
     # ---------------------------------------------------------------- approvals
+    def set_task_workers(self, task_id: int, workers: int) -> None:
+        self.x("UPDATE explorations SET workers=?, updated_at=? WHERE id=?",
+               (max(1, min(int(workers), 8)), now(), task_id))
+
     def set_task_mode(self, task_id: int, mode: str) -> None:
         m = "approval" if mode == "approval" else "autonomous"
         self.x("UPDATE explorations SET mode=?, updated_at=? WHERE id=?", (m, now(), task_id))
@@ -479,6 +489,40 @@ class Store:
         return int(row["round_no"]) if row else 0
 
     SCOPE_KINDS = ("domain", "subdomain", "ip", "cidr", "url", "keyword", "exclude")
+
+    @staticmethod
+    def valid_target(kind: str, value: str) -> bool:
+        """Reject anything that is not really a host, range or URL.
+
+        Command text is full of dotted identifiers ("json.load", "s.pagesize");
+        those must never become scope entries.
+        """
+        import ipaddress
+        import re as _re
+        from urllib.parse import urlparse
+
+        v = (value or "").strip().lower()
+        if not v or len(v) > 253 or any(c in v for c in " \\()'\"`"):
+            return False
+        if kind == "exclude":
+            kind = "domain"
+        if kind in ("ip", "cidr"):
+            try:
+                ipaddress.ip_network(v, strict=False)
+                return True
+            except ValueError:
+                return False
+        if kind == "url" or "://" in v:
+            u = urlparse(v if "://" in v else "http://" + v)
+            return bool(u.hostname) and "." in (u.hostname or "")
+        if "/" in v or ":" in v:
+            return False
+        from .guard import CODE_SUFFIX, TLD
+
+        if not _re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}", v):
+            return False
+        ext = v.rsplit(".", 1)[-1]
+        return ext in TLD and ext not in CODE_SUFFIX
 
     @classmethod
     def normalise_scope(cls, kind: str, value: str) -> tuple[str, str]:
@@ -585,6 +629,7 @@ class Store:
         elif not targets:
             nk, nv = self.normalise_scope(kind, value)
             targets = [(nk, nv)] if nv else []
+        targets = [(k, v) for k, v in targets if self.valid_target(k, v)]
         if not (task_id and targets):
             return
         with self.lock:
@@ -614,27 +659,34 @@ class Store:
     def scope_policy(self, task_id: int) -> dict:
         r = self.one("SELECT * FROM scope_policy WHERE task_id=?", (task_id,))
         if not r:
-            return {"auto_subdomains": 1, "auto_same_ip": 0, "auto_any": 0, "auto_commands": 0}
+            return {"auto_subdomains": 1, "auto_same_ip": 0, "auto_any": 0,
+                    "auto_commands": 0, "auto_rules": []}
         keys = r.keys()
         return {"auto_subdomains": int(r["auto_subdomains"]),
                 "auto_same_ip": int(r["auto_same_ip"]),
                 "auto_any": int(r["auto_any"] if "auto_any" in keys else 0),
-                "auto_commands": int(r["auto_commands"] if "auto_commands" in keys else 0)}
+                "auto_commands": int(r["auto_commands"] if "auto_commands" in keys else 0),
+                "auto_rules": jloads(r["auto_rules"], []) if "auto_rules" in keys else []}
 
     def set_scope_policy(self, task_id: int, **kw) -> dict:
         cur = self.scope_policy(task_id)
         for k in ("auto_subdomains", "auto_same_ip", "auto_any", "auto_commands"):
             if k in kw and kw[k] is not None:
                 cur[k] = 1 if kw[k] else 0
+        if kw.get("add_rule") and kw["add_rule"] not in cur.get("auto_rules", []):
+            cur["auto_rules"] = list(cur.get("auto_rules", [])) + [str(kw["add_rule"])]
+        if kw.get("clear_rules"):
+            cur["auto_rules"] = []
         with self.lock:
             self.db.execute(
                 "INSERT INTO scope_policy(task_id,auto_subdomains,auto_same_ip,auto_any,"
-                "auto_commands,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET"
+                "auto_commands,auto_rules,updated_at) VALUES(?,?,?,?,?,?,?)"
+                " ON CONFLICT(task_id) DO UPDATE SET"
                 " auto_subdomains=excluded.auto_subdomains, auto_same_ip=excluded.auto_same_ip,"
                 " auto_any=excluded.auto_any, auto_commands=excluded.auto_commands,"
-                " updated_at=excluded.updated_at",
+                " auto_rules=excluded.auto_rules, updated_at=excluded.updated_at",
                 (task_id, cur["auto_subdomains"], cur["auto_same_ip"], cur["auto_any"],
-                 cur["auto_commands"], now()))
+                 cur["auto_commands"], json.dumps(cur.get("auto_rules", [])), now()))
             self.db.commit()
         return cur
 
@@ -644,6 +696,8 @@ class Store:
         host = (host or "").strip().lower()
         if not host:
             return 0
+        if not (self.valid_target("domain", host) or self.valid_target("ip", host)):
+            return 0          # a code token or file name leaked out of a command
         row = self.one("SELECT id,state FROM scope_candidates WHERE task_id=? AND host=?",
                        (task_id, host))
         if row:
@@ -725,6 +779,37 @@ class Store:
                        " AND state IN ('approved','auto') ORDER BY id DESC LIMIT 1",
                        (task_id, (command or "").strip()))
         return bool(row)
+
+    def purge_invalid_scope(self) -> int:
+        """Drop historical scope rows that are code tokens rather than targets."""
+        removed = 0
+        with self.lock:
+            for r in list(self.db.execute("SELECT id,task_id,kind,value FROM task_scope")):
+                try:
+                    kind, value = self.normalise_scope(r["kind"], r["value"])
+                    if self.valid_target(kind, value):
+                        if (kind, value) != (r["kind"], r["value"]):
+                            try:
+                                self.db.execute(
+                                    "UPDATE task_scope SET kind=?, value=? WHERE id=?",
+                                    (kind, value, r["id"]))
+                            except sqlite3.IntegrityError:
+                                # the corrected form already exists; this row is a duplicate
+                                self.db.execute("DELETE FROM task_scope WHERE id=?", (r["id"],))
+                                removed += 1
+                        continue
+                    self.db.execute("DELETE FROM task_scope WHERE id=?", (r["id"],))
+                    self.db.execute("DELETE FROM scope_candidates WHERE task_id=? AND host=?",
+                                    (r["task_id"], r["value"]))
+                    removed += 1
+                except Exception:  # noqa: BLE001 - one bad row must not stop the sweep
+                    continue
+            for r in list(self.db.execute("SELECT id,host FROM scope_candidates")):
+                if not (self.valid_target("domain", r["host"]) or self.valid_target("ip", r["host"])):
+                    self.db.execute("DELETE FROM scope_candidates WHERE id=?", (r["id"],))
+                    removed += 1
+            self.db.commit()
+        return removed
 
     def add_constraint(self, task_id: int, kind: str, text: str, origin: str = "planner") -> None:
         self.x("INSERT INTO task_constraints(task_id,kind,text,origin,created_at) VALUES(?,?,?,?,?)",
