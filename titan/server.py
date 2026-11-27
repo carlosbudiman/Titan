@@ -20,6 +20,14 @@ from .config import key_source, load_api_key, mask, save_api_key
 from .guard import Scope
 from .engine import Engine
 from .gui import GUI
+
+# the console is imported once; if gui.py changes on disk the running process is stale
+_GUI_MTIME = Path(__file__).with_name("gui.py").stat().st_mtime
+_STALE_BANNER = (
+    '<div style="background:#9a7412;color:#fff;font:13px system-ui;padding:.4rem .8rem;'
+    'text-align:center">The console files changed on disk after this process started — '
+    'restart <code>titan serve</code> to load them.</div>'
+)
 from .llm import LLM, LLMError, list_models
 from .skills import SkillIndex
 from .store import Store
@@ -114,7 +122,13 @@ def serve(settings, task_id: int = 0) -> int:
 
         def _get(self, path: str, q):
             if path == "/":
-                return self._html(GUI)
+                html = GUI
+                try:
+                    if Path(__file__).with_name("gui.py").stat().st_mtime > _GUI_MTIME:
+                        html = GUI.replace("<body>", "<body>" + _STALE_BANNER, 1)
+                except OSError:
+                    pass
+                return self._html(html)
 
             if path == "/static/daisyui.css":
                 body, enc = _daisy()
