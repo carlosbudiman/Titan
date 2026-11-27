@@ -51,6 +51,15 @@ GUI = r"""<!doctype html>
   --ok:#4fbe8a; --warn:#d9b04a; --bad:#ef6a63; --chip:#2a1f22; --shadow:none;
   --sel:#2b1f23;
 }
+/* the handful of utility classes we use (daisyUI ships components, not Tailwind) */
+.w-full{width:100%}
+.flex-1{flex:1 1 auto;min-width:0}
+.gap-1{gap:.25rem}
+.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.w-6{width:1.5rem;height:1.5rem}.w-7{width:1.75rem;height:1.75rem}
+.rounded-full{border-radius:9999px}
+.text-xs{font-size:11px}.text-primary-content{color:var(--on-brand)}
+.opacity-50{opacity:.5}.avatar.placeholder>div{display:grid;place-items:center}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font-size:var(--fs-13);line-height:1.55;
@@ -316,6 +325,13 @@ kbd{font-family:inherit;border:1px solid var(--line);border-bottom-width:2px;bor
   flex-direction:column;gap:.1rem}
 .chatdock .cf{border-top:1px solid var(--line);padding:.55rem .6rem;display:flex;gap:.45rem;
   align-items:flex-end}
+.chatdock .cf textarea{flex:1 1 auto;min-width:0;width:auto}
+.chatdock .cf .btn{flex:0 0 auto}
+/* the overview card composer */
+.composer{display:flex;gap:.45rem;align-items:flex-end;width:100%}
+.composer textarea{flex:1 1 auto;min-width:0;width:auto;min-height:2.6rem;max-height:9rem;
+  resize:none;font-size:var(--fs-13);line-height:1.45}
+.composer .btn{flex:0 0 auto}
 .chatdock .cf textarea,.chatmini ~ div textarea{min-height:2.6rem;max-height:9rem;resize:none;
   font-size:var(--fs-13);line-height:1.45}
 
@@ -678,7 +694,7 @@ function renderChat() {
         <div class="body" id="chatBody">${chatBubbles(id)}
           ${th.busy ? '<div class="chat chat-start"><div class="chat-bubble"><span class="loading loading-dots loading-sm"></span></div></div>' : ''}</div>
         <div class="cf">
-          <textarea id="chatText" class="textarea textarea-bordered w-full" rows="2"
+          <textarea id="chatText" class="textarea textarea-bordered" rows="2"
             placeholder="Ask about #${id}, or say what to do next — Enter sends, Shift+Enter is a new line"
             oninput="autoGrow(this)"
             onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat('dock')}"></textarea>
@@ -1120,8 +1136,8 @@ function tabOverview(d) {
         </div></div>` : `<div id="ovChat" class="chatmini" style="padding:.2rem .9rem .3rem">${chatBubbles(d.task.id)}</div>`}
       <div style="padding:.55rem .75rem;border-top:1px solid var(--line)">
         ${S.dockOpen ? `<button class="btn btn-sm btn-ghost w-full" onclick="toggleChat()">
-          Open the dock to reply</button>` : `<div style="display:flex;gap:.4rem;align-items:flex-end">
-          <textarea id="ovChatText" class="textarea textarea-bordered flex-1" rows="2"
+          Open the dock to reply</button>` : `<div class="composer">
+          <textarea id="ovChatText" class="textarea textarea-bordered" rows="2"
             placeholder="Ask the planner, or say what to do next — Enter sends, Shift+Enter is a new line"
             oninput="autoGrow(this)"
             onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat('ov')}"></textarea>
