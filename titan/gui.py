@@ -314,7 +314,10 @@ kbd{font-family:inherit;border:1px solid var(--line);border-bottom-width:2px;bor
   display:flex;gap:.4rem;align-items:center}
 .chatdock .body{flex:1;overflow:auto;min-height:0;padding:.65rem .8rem;display:flex;
   flex-direction:column;gap:.1rem}
-.chatdock .cf{border-top:1px solid var(--line);padding:.5rem;display:flex;gap:.4rem}
+.chatdock .cf{border-top:1px solid var(--line);padding:.55rem .6rem;display:flex;gap:.45rem;
+  align-items:flex-end}
+.chatdock .cf textarea,.chatmini ~ div textarea{min-height:2.6rem;max-height:9rem;resize:none;
+  font-size:var(--fs-13);line-height:1.45}
 
 /* graph canvas */
 .gwrap{position:relative;height:calc(100vh - 320px);min-height:420px;border:1px solid var(--line);
@@ -675,18 +678,23 @@ function renderChat() {
         <div class="body" id="chatBody">${chatBubbles(id)}
           ${th.busy ? '<div class="chat chat-start"><div class="chat-bubble"><span class="loading loading-dots loading-sm"></span></div></div>' : ''}</div>
         <div class="cf">
-          <div class="join w-full">
-            <input id="chatText" class="input input-sm input-bordered join-item flex-1"
-              placeholder="ask about #${id}…"
-              onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat('dock')}">
-            <button class="btn btn-primary btn-sm join-item" onclick="sendChat('dock')"
-              ${th.busy ? 'disabled' : ''}>Send</button>
-          </div>
+          <textarea id="chatText" class="textarea textarea-bordered w-full" rows="2"
+            placeholder="Ask about #${id}, or say what to do next — Enter sends, Shift+Enter is a new line"
+            oninput="autoGrow(this)"
+            onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat('dock')}"></textarea>
+          <button class="btn btn-primary btn-sm" style="align-self:flex-end" onclick="sendChat('dock')"
+            ${th.busy ? 'disabled' : ''}>Send</button>
         </div>
       </div>
     </div></div>`;
   const body = $('#chatBody');
   if (body) body.scrollTop = body.scrollHeight;
+}
+
+function autoGrow(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 144) + 'px';
 }
 
 function renderChatCard() {
@@ -707,7 +715,7 @@ async function sendChat(source) {
   const text = (input && input.value || '').trim();
   if (!text || !id) return;
   pushMsg(id, 'me', text);
-  if (input) input.value = '';
+  if (input) { input.value = ''; input.style.height = ''; }
   const th = thread(id);
   th.busy = true;
   if (source === 'dock') renderChat(); else renderChatCard();
@@ -1112,11 +1120,12 @@ function tabOverview(d) {
         </div></div>` : `<div id="ovChat" class="chatmini" style="padding:.2rem .9rem .3rem">${chatBubbles(d.task.id)}</div>`}
       <div style="padding:.55rem .75rem;border-top:1px solid var(--line)">
         ${S.dockOpen ? `<button class="btn btn-sm btn-ghost w-full" onclick="toggleChat()">
-          Open the dock to reply</button>` : `<div class="join w-full">
-          <input id="ovChatText" class="input input-sm input-bordered join-item flex-1"
-            placeholder="ask the planner…"
-            onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat('ov')}">
-          <button class="btn btn-primary btn-sm join-item" onclick="sendChat('ov')">Send</button>
+          Open the dock to reply</button>` : `<div style="display:flex;gap:.4rem;align-items:flex-end">
+          <textarea id="ovChatText" class="textarea textarea-bordered flex-1" rows="2"
+            placeholder="Ask the planner, or say what to do next — Enter sends, Shift+Enter is a new line"
+            oninput="autoGrow(this)"
+            onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat('ov')}"></textarea>
+          <button class="btn btn-primary btn-sm" onclick="sendChat('ov')">Send</button>
         </div>`}
       </div>
       <details class="qwrap">
@@ -1903,18 +1912,34 @@ function graphHtml(g) {
   }
   nodes.forEach(n => { if (level[n.id] === undefined) level[n.id] = 0; });
 
-  const W = 215, H = 58, GX = 46, GY = 14, PER_COL = 6, PAD = 40;
-  const cols = {}; nodes.forEach(n => (cols[level[n.id]] = cols[level[n.id]] || []).push(n));
-  const layout = {};
-  let x = PAD;
-  Object.keys(cols).sort((a, b) => a - b).forEach(lv => {
-    const items = cols[lv];
-    const chunks = Math.ceil(items.length / PER_COL) || 1;
-    items.forEach((n, i) => {
-      const chunk = Math.floor(i / PER_COL), row = i % PER_COL;
-      layout[n.id] = {x: x + chunk * (W + 18), y: PAD + row * (H + GY)};
+  const W = 240, H = 58, GX = 104, GY = 18, PAD = 40;
+  const parents = {};
+  edges.forEach(e => (parents[e.dst] = parents[e.dst] || []).push(e.src));
+
+  // ---- layered left-to-right flow: column = depth, row settled by parent barycentre
+  const byDepth = {};
+  nodes.forEach(n => (byDepth[level[n.id]] = byDepth[level[n.id]] || []).push(n));
+  const yOf = {};
+  const depths = Object.keys(byDepth).map(Number).sort((a, b) => a - b);
+  depths.forEach((d, di) => {
+    const rank = {begin: 0, goal: 1, hint: 2, fact: 3, finding: 4, intent: 5};
+    const col = byDepth[d].slice().sort((x, y) => (rank[x.kind] ?? 9) - (rank[y.kind] ?? 9)
+      || x.id - y.id);
+    col.forEach((n, i) => {
+      const ps = (parents[n.id] || []).filter(pid => yOf[pid] !== undefined);
+      yOf[n.id] = ps.length ? ps.reduce((s, pid) => s + yOf[pid], 0) / ps.length : i * (H + GY);
     });
-    x += chunks * (W + 18) + GX;
+    col.sort((a, b) => yOf[a.id] - yOf[b.id]);
+    let cursor = -Infinity;
+    col.forEach(n => {
+      yOf[n.id] = Math.max(yOf[n.id], cursor + H + GY);
+      cursor = yOf[n.id];
+    });
+  });
+  const yMin = Math.min(...nodes.map(n => yOf[n.id]));
+  const layout = {};
+  nodes.forEach(n => {
+    layout[n.id] = {x: PAD + level[n.id] * (W + GX), y: PAD + (yOf[n.id] - yMin)};
   });
   S.graphLayout = layout;
   const pos = id => (S.graphPos && S.graphPos[id]) || layout[id] || {x: 0, y: 0};
@@ -1936,13 +1961,19 @@ function graphHtml(g) {
   };
   const liveSet = new Set(nodes.filter(n => n.state === 'running' && active).map(n => n.id));
 
-  let edgesSvg = '';
+  let edgesSvg = `<defs>
+    <marker id="garrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7"
+      orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${dim}"/></marker>
+    <marker id="garrow-hot" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7"
+      orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${brand}"/></marker>
+  </defs>`;
   edges.forEach((e, i) => {
     const a = pos(e.src), b = pos(e.dst); if (!a || !b) return;
     const hot = liveSet.has(e.src) || liveSet.has(e.dst);
     edgesSvg += `<path class="gedge ${hot ? 'live-edge' : ''}" data-i="${i}" data-src="${e.src}" data-dst="${e.dst}"
-      d="${gnodePath(a, b)}" fill="none" stroke="${hot ? brand : line}"
-      stroke-opacity="${hot ? 1 : .8}" stroke-width="${hot ? 1.9 : 1.3}"/>`;
+      d="${gnodePath(a, b)}" fill="none" stroke="${hot ? brand : dim}"
+      stroke-opacity="${hot ? 1 : .95}" stroke-width="${hot ? 2 : 1.5}"
+      marker-end="url(#${hot ? 'garrow-hot' : 'garrow'})"/>`;
   });
 
   let nodesSvg = '';
@@ -2006,8 +2037,9 @@ function graphHtml(g) {
 }
 
 function gnodePath(a, b) {
-  const W = 215, H = 58;
-  const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
+  const W = 240, H = 58;
+  // stop short of the target so the arrowhead is not hidden under the node card
+  const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x - 12, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
   return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
 }
 
