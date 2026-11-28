@@ -485,6 +485,10 @@ class Engine:
         deadline = (time.time() + self.settings.task_deadline_s) if self.settings.task_deadline_s else 0
         self.clear_stop(task_id)
         self.store.reclaim_running(task_id)   # anything 'running' is from a dead process
+        try:
+            self.store.sync_scope_from_assets(task_id)
+        except Exception:  # noqa: BLE001
+            pass
         self.apply_runtime_settings()
         self.reload_llm()
         self.emit(f"Titan task #{task_id} [{mode}]: {task['goal']}")
@@ -565,6 +569,10 @@ class Engine:
                 threads.append(t)
             for t in threads:
                 t.join()
+            try:
+                self.store.sync_scope_from_assets(task_id)
+            except Exception:  # noqa: BLE001
+                pass
             self.write_artifacts(task_id)
 
             ov = self.store.graph_overview(task_id)

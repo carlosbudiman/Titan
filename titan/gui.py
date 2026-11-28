@@ -1322,7 +1322,8 @@ function tabScope(d, info) {
       <td><span class="chip">${esc(kindLabel[e.kind] || e.kind)}</span></td>
       <td class="mono">${esc(e.value)}</td>
       <td class="hint">${res && res.length ? esc(res.join(', ')) : '—'}</td>
-      <td class="muted">${esc(e.reason || '')}</td>
+      <td class="muted">${String(e.reason || '').startsWith('auto:') || String(e.reason || '').startsWith('approved:')
+        ? `<span class="chip" title="${esc(e.reason || '')}">auto</span>` : esc(e.reason || '')}</td>
       <td class="num"><button class="sm ghost" title="Remove"
         onclick="removeScope('${esc(e.kind)}','${esc(e.value).replace(/'/g, '&#39;')}')">×</button></td></tr>`;
   };
@@ -1333,7 +1334,10 @@ function tabScope(d, info) {
     <div class="card">
       <div class="row" style="justify-content:space-between;margin-bottom:.4rem">
         <h3 style="margin:0;font-size:var(--fs-15)">Approved targets</h3>
-        <span class="chip">${approved.length}</span></div>
+        <span class="row" style="gap:.3rem">
+          <button class="btn btn-xs btn-ghost" onclick="syncScope()"
+            title="Promote discovered subdomains of approved domains into scope">Sync discovered</button>
+          <span class="chip">${approved.length}</span></span></div>
       <table><tr><th>Matches</th><th>Value</th><th>Resolves to</th><th>Source</th><th></th></tr>
         ${approved.map(row).join('') || '<tr><td colspan="5" class="muted">No scope — every target is refused.</td></tr>'}
       </table>
@@ -1399,6 +1403,13 @@ function tabScope(d, info) {
         <button onclick="addExclude()">Exclude</button></div>
     </div>
   </div>`;
+}
+
+async function syncScope() {
+  const j = await api('/api/scope/sync', {task: S.task});
+  if (j.error) { toast(j.error, 'err'); return; }
+  toast('Synced: ' + j.added + ' added, ' + j.queued + ' queued for approval');
+  await refresh(true); await loadScope();
 }
 
 async function addScopeEntry() {

@@ -65,6 +65,17 @@ FILE_EXT = {"php", "html", "htm", "js", "mjs", "json", "jsonl", "txt", "aspx", "
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost", "0.0.0.0"}
 
+# bare hostnames in a command are only targets when a network tool is being run;
+# in a script or a heredoc a dotted word is data, not a destination
+NET_TOOLS = {
+    "curl", "wget", "http", "https", "httpx", "nmap", "masscan", "nc", "ncat", "netcat",
+    "dig", "host", "nslookup", "whois", "ping", "traceroute", "tracepath", "openssl",
+    "ssh", "scp", "sftp", "ftp", "smbclient", "rpcclient", "ldapsearch", "ffuf", "gobuster",
+    "dirb", "feroxbuster", "nikto", "whatweb", "nuclei", "subfinder", "amass", "gau",
+    "katana", "dnsx", "massdns", "hydra", "sqlmap", "wpscan", "testssl", "sslyze",
+    "snmpwalk", "enum4linux", "crackmapexec", "netexec", "responder", "impacket-smbclient",
+}
+
 # Commands that are legitimate in an engagement but deserve a human decision before
 # they run: state-changing requests, privileged actions, exploitation tooling and
 # writes outside the engagement folder. Destructive patterns stay in BUILTIN_DENY.
@@ -276,8 +287,12 @@ class Scope:
         for m in RE_IPV4.finditer(text):
             if not self.allows_host(m.group(0)):
                 return False, f"address {m.group(0)} is outside the authorized scope", m.group(0)
-        for m in RE_DOMAIN.finditer(text):
+        first = (text.strip().split() or [""])[0].rsplit("/", 1)[-1]
+        net_tool = first in NET_TOOLS
+        for m in (RE_DOMAIN.finditer(text) if net_tool else []):
             cand = m.group(0).lower()
+            if text[m.start() - 1:m.start()] in ("%", "\\"):
+                continue                      # %2fcekat.ai, escaped literals
             ext = cand.rsplit(".", 1)[-1]
             if ext in FILE_EXT or ext in CODE_SUFFIX or ext not in TLD:
                 continue                      # a file, an attribute path, or not a TLD

@@ -556,7 +556,39 @@ class CycleTest(unittest.TestCase):
 
         # a guard refusal must not queue a code token either
         self.assertEqual(s.add_scope_candidate(tid, "json.load", "bash from w1", "cmd", "x"), 0)
-        self.assertEqual(s.add_scope_candidate(tid, "api.example.com", "bash from w1", "cmd", "x") > 0, True)
+        self.assertEqual(s.add_scope_candidate(tid, "api.cekat.ai", "bash from w1", "cmd", "x") > 0, True)
+
+    def test_infrastructure_and_escapes_are_rejected(self):
+        from titan.store import Store
+
+        for bad in ("cloudflare-dns.com", "example.com", "crt.sh", "api.github.com",
+                    "engine.io", "socket.io", "wp.dev", "b.ad"):
+            self.assertTrue(Store.is_infrastructure(bad), bad)
+        for good in ("cekat.ai", "app.cekat.ai", "mail.cekat.ai"):
+            self.assertFalse(Store.is_infrastructure(good), good)
+        self.assertTrue(Store.looks_like_escape("2fcekat.ai", {"cekat.ai"}))
+        self.assertFalse(Store.looks_like_escape("app.cekat.ai", {"cekat.ai"}))
+
+        tid = self.eng.new_task("infra", scope=[{"kind": "domain", "value": "cekat.ai"}])
+        s = self.eng.store
+        self.assertEqual(s.add_scope_candidate(tid, "cloudflare-dns.com", "bash", "cmd", ""), 0)
+        self.assertEqual(s.add_scope_candidate(tid, "1.1.1.1", "bash", "cmd", ""), 0)
+        s.add_scope(tid, "domain", "cloudflare-dns.com", "approved:bash from w1")
+        self.assertNotIn("cloudflare-dns.com", {e["value"] for e in s.scope(tid)})
+
+    def test_discovered_subdomains_reach_scope(self):
+        tid = self.eng.new_task("discover", scope=[{"kind": "domain", "value": "cekat.ai"}])
+        s = self.eng.store
+        for a in ({"type": "subdomain", "domain": "app.cekat.ai", "url": "https://app.cekat.ai"},
+                  {"type": "subdomain", "domain": "mail.cekat.ai", "url": "https://mail.cekat.ai"},
+                  {"type": "subdomain", "domain": "cdn.jsdelivr.net", "url": "https://cdn.jsdelivr.net"}):
+            s.add_asset(tid, a)
+        res = s.sync_scope_from_assets(tid)
+        values = {e["value"] for e in s.scope(tid)}
+        self.assertIn("app.cekat.ai", values)
+        self.assertIn("mail.cekat.ai", values)
+        self.assertNotIn("cdn.jsdelivr.net", values)
+        self.assertEqual(res["added"], 2)
 
     def test_purge_keeps_real_targets(self):
         tid = self.eng.new_task("purge", scope=[{"kind": "domain", "value": "example.com"}])

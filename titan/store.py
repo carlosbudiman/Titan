@@ -490,8 +490,46 @@ class Store:
 
     SCOPE_KINDS = ("domain", "subdomain", "ip", "cidr", "url", "keyword", "exclude")
 
+    # documentation names, DNS resolvers, OOB/mailbox services and JS libraries are
+    # tooling, not targets — they must never reach scope or the review queue
+    RESERVED = {
+        "example.com", "example.net", "example.org", "example", "test", "invalid", "localhost",
+        "attacker.example", "evil.example", "evil-titan.example", "evil-attacker.example",
+        "cloudflare-dns.com", "crt.sh", "api.github.com", "github.com", "api.guerrillamail.com",
+        "guerrillamail.com", "engine.io", "socket.io", "wp.dev", "b.ad", "iana.org",
+        "example.org", "schema.org", "w3.org", "json-schema.org", "npmjs.com", "unpkg.com",
+        "cdn.jsdelivr.net", "jsdelivr.net", "fonts.googleapis.com", "gstatic.com",
+        "google.com", "googleapis.com", "cloudflare.com", "challenges.cloudflare.com",
+        "oast.fun", "oast.me", "oast.live", "oast.pro", "interact.sh", "burpcollaborator.net",
+        "webhook.site", "requestbin.net", "pipedream.net", "ngrok.io", "ngrok-free.app",
+    }
+    RESERVED_IPS = {"1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112",
+                    "208.67.222.222", "208.67.220.220", "0.0.0.0", "255.255.255.255",
+                    "127.0.0.1", "::1"}
+
     @staticmethod
-    def valid_target(kind: str, value: str) -> bool:
+    def looks_like_escape(value: str, known: set[str]) -> bool:
+        """'2fcekat.ai' is '%2f' + 'cekat.ai' — an encoded slash, not a host."""
+        v = (value or "").strip().lower()
+        if len(v) < 6 or not all(c in "0123456789abcdef" for c in v[:2]):
+            return False
+        return v[2:] in known          # "2f" + "cekat.ai"
+
+    @classmethod
+    def is_infrastructure(cls, value: str) -> bool:
+        """Tooling, documentation names and resolvers — never a target by themselves."""
+        v = (value or "").strip().lower()
+        if v in cls.RESERVED_IPS:
+            return True
+        base = v.split("://")[-1].split("/")[0].split(":")[0].strip("[]")
+        if base in cls.RESERVED:
+            return True
+        if base.endswith((".example", ".test", ".invalid", ".localhost")):
+            return True
+        return any(base.endswith("." + r) for r in cls.RESERVED if r.count(".") >= 1)
+
+    @classmethod
+    def valid_target(cls, kind: str, value: str) -> bool:
         """Reject anything that is not really a host, range or URL.
 
         Command text is full of dotted identifiers ("json.load", "s.pagesize");
@@ -614,6 +652,8 @@ class Store:
                 continue
             if tok in url_hosts:
                 continue                      # already covered by the url entry
+            if raw[m.start() - 1:m.start()] in ("%", "\\"):
+                continue                      # %2fcekat.ai / escaped literal, not a host
             push("domain", tok)
         if not found:
             # a single bare token is taken at face value, kind and all
@@ -623,13 +663,15 @@ class Store:
         return found
 
     def add_scope(self, task_id: int, kind: str, value: str, reason: str = "") -> None:
+        machine = str(reason or "").startswith(("approved:", "auto:"))
         targets = self.scope_targets(value)
         if kind == "exclude":
             targets = [("exclude", value.strip().split()[0].lower())] if value.strip() else []
         elif not targets:
             nk, nv = self.normalise_scope(kind, value)
             targets = [(nk, nv)] if nv else []
-        targets = [(k, v) for k, v in targets if self.valid_target(k, v)]
+        targets = [(k, v) for k, v in targets if self.valid_target(k, v)
+                   and not (machine and self.is_infrastructure(v))]
         if not (task_id and targets):
             return
         with self.lock:
@@ -654,6 +696,39 @@ class Store:
             self.db.execute("DELETE FROM task_scope WHERE task_id=? AND kind=? AND value=?",
                             (task_id, kind, value.strip().lower()))
             self.db.commit()
+
+    def sync_scope_from_assets(self, task_id: int) -> dict:
+        """Promote discovered subdomains of approved domains into scope.
+
+        Enumeration finds hosts (cert SANs, redirects, crawls) that never appear in a
+        command, so the guard never sees them. This is what makes the approved list
+        reflect what was actually discovered.
+        """
+        from .guard import Scope
+
+        policy = self.scope_policy(task_id)
+        sc = Scope(self.scope(task_id))
+        added, queued = 0, 0
+        for a in self.assets(task_id, limit=2000):
+            if a.get("type") not in ("subdomain", "root_domain"):
+                continue
+            host = (a.get("domain") or "").strip().lower()
+            if not host or self.is_infrastructure(host) or not self.valid_target("domain", host):
+                continue
+            if any(host == e["value"] for e in self.scope(task_id)):
+                continue                      # already an explicit entry
+            if policy.get("auto_subdomains") and sc.is_subdomain(host):
+                self.add_scope(task_id, "domain", host, "auto:discovered")
+                added += 1
+            elif policy.get("auto_any"):
+                self.add_scope(task_id, "domain", host, "auto:discovered")
+                added += 1
+            else:
+                if self.add_scope_candidate(task_id, host, "enumeration", "found in enumeration", ""):
+                    queued += 1
+        if added:
+            sc = Scope(self.scope(task_id))
+        return {"added": added, "queued": queued}
 
     # ------------------------------------------------------------ scope discovery
     def scope_policy(self, task_id: int) -> dict:
@@ -698,6 +773,11 @@ class Store:
             return 0
         if not (self.valid_target("domain", host) or self.valid_target("ip", host)):
             return 0          # a code token or file name leaked out of a command
+        if self.is_infrastructure(host):
+            return 0          # a resolver, a docs name or a test literal
+        known = {e["value"] for e in self.scope(task_id)}
+        if self.looks_like_escape(host, known):
+            return 0          # %2f-prefixed concatenation
         row = self.one("SELECT id,state FROM scope_candidates WHERE task_id=? AND host=?",
                        (task_id, host))
         if row:
@@ -784,10 +864,17 @@ class Store:
         """Drop historical scope rows that are code tokens rather than targets."""
         removed = 0
         with self.lock:
-            for r in list(self.db.execute("SELECT id,task_id,kind,value FROM task_scope")):
+            for r in list(self.db.execute("SELECT id,task_id,kind,value,reason FROM task_scope")):
                 try:
+                    machine = str(r["reason"] or "").startswith(("approved:", "auto:", "approved"))
                     kind, value = self.normalise_scope(r["kind"], r["value"])
                     if self.valid_target(kind, value):
+                        known = {e["value"] for e in self.scope(r["task_id"])}
+                        if machine and (self.is_infrastructure(value)
+                                        or self.looks_like_escape(value, known)):
+                            self.db.execute("DELETE FROM task_scope WHERE id=?", (r["id"],))
+                            removed += 1
+                            continue
                         if (kind, value) != (r["kind"], r["value"]):
                             try:
                                 self.db.execute(
@@ -805,7 +892,8 @@ class Store:
                 except Exception:  # noqa: BLE001 - one bad row must not stop the sweep
                     continue
             for r in list(self.db.execute("SELECT id,host FROM scope_candidates")):
-                if not (self.valid_target("domain", r["host"]) or self.valid_target("ip", r["host"])):
+                if (self.is_infrastructure(r["host"])
+                        or not (self.valid_target("domain", r["host"]) or self.valid_target("ip", r["host"]))):
                     self.db.execute("DELETE FROM scope_candidates WHERE id=?", (r["id"],))
                     removed += 1
             self.db.commit()

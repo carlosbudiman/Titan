@@ -481,6 +481,15 @@ def serve(settings, task_id: int = 0) -> int:
                 store.log(tid, "operator", "scope", f"removed {kind}={value}")
                 return self._json({"entries": store.scope(tid)})
 
+            if path == "/api/scope/sync":
+                tid = int(body.get("task") or 0)
+                if not store.get_task(tid):
+                    return self._json({"error": f"no task {tid}"}, 404)
+                res = store.sync_scope_from_assets(tid)
+                store.log(tid, "operator", "scope", f"sync: +{res['added']} targets, "
+                          f"{res['queued']} queued")
+                return self._json(res)
+
             if path == "/api/scope/decide":
                 cid = int(body.get("id") or 0)
                 approve = bool(body.get("approve"))
