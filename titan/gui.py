@@ -1103,42 +1103,55 @@ function tabAccess(d) {
   const row = c => `<tr>
     <td><b>${esc(c.role)}</b></td>
     <td class="mono">${esc(c.username)}</td>
-    <td class="mono" style="max-width:22rem;overflow:hidden;text-overflow:ellipsis">${esc(c.login_url)}</td>
-    <td class="mono">${c.has_password ? '•••• stored' : '<span class="muted">none</span>'}</td>
+    <td class="mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.login_url)}</td>
+    <td class="mono">${c.mode === 'session' ? 'session (cookie)' :
+      (c.has_password ? '•••• stored' : '<span class="muted">none</span>')}</td>
     <td class="num"><span class="hint">${esc((c.notes || '').slice(0, 40))}</span></td>
     <td class="num">
       <button class="btn btn-xs btn-primary" onclick="testCred('${esc(c.role)}')">Test</button>
       <button class="btn btn-xs btn-ghost" onclick="delCred('${esc(c.role)}')">×</button>
     </td></tr>`;
   return `
-  <div class="grid2">
+  <div>
     <div class="card">
       <h3 style="margin:0 0 .2rem;font-size:var(--fs-15)">Credentialed access</h3>
       <div class="hint" style="margin-bottom:.5rem">Greybox testing: a role, a login page and a
         password. The password is sealed on disk, never enters the transcript, and the workers
         only receive a session — <code>login(role)</code> then <code>http_request(role)</code>.
         The login host must be in scope.</div>
-      ${creds.length ? `<table>
-        <tr><th style="white-space:nowrap">Role</th><th>Username</th><th>Login URL</th>
-            <th style="white-space:nowrap">Secret</th><th></th><th></th></tr>
+      ${creds.length ? `<table style="table-layout:auto">
+        <tr><th style="white-space:nowrap">Role</th><th style="white-space:nowrap">Username</th>
+            <th>Login URL</th><th style="white-space:nowrap">Secret</th><th></th><th></th></tr>
         ${creds.map(row).join('')}</table>`
         : '<div class="muted" style="padding:.5rem 0">No credentials yet — add one on the right.</div>'}
       <div id="credResult" class="hint" style="margin-top:.5rem;white-space:pre-wrap"></div>
     </div>
-    <div class="card">
-      <h3 style="margin:0 0 .4rem;font-size:var(--fs-15)">Add a login</h3>
+    <div class="card" style="max-width:46rem;margin-top:.9rem">
+      <h3 style="margin:0 0 .4rem;font-size:var(--fs-15)">Add access</h3>
+      <div class="tabs tabs-boxed" style="margin-bottom:.5rem">
+        <a class="tab tab-sm ${S.credMode === 'session' ? '' : 'tab-active'}"
+          onclick="setCredMode('password')">Username / password</a>
+        <a class="tab tab-sm ${S.credMode === 'session' ? 'tab-active' : ''}"
+          onclick="setCredMode('session')">Paste logged-in curl</a>
+      </div>
       <label class="f"><span>Role (what it authenticates as)</span>
         <input id="crRole" placeholder="admin, user, support"></label>
+      ${S.credMode === 'session' ? `
+      <label class="f"><span>Logged-in request — right-click → Copy as cURL in the browser</span>
+        <textarea id="crCurl" style="min-height:7rem;font-family:var(--mono);font-size:var(--fs-11)"
+          placeholder="curl 'https://app.example.com/api/me' -H 'Cookie: sid=…; csrftoken=…'"></textarea></label>
+      <div class="hint">The Cookie / Authorization headers are sealed and replayed; no password needed.</div>`
+      : `
       <label class="f"><span>Username / email</span>
         <input id="crUser" placeholder="admin@example.com" autocomplete="off"></label>
       <label class="f"><span>Password</span>
         <input id="crPass" type="password" autocomplete="new-password" placeholder="••••••••"></label>
       <label class="f"><span>Login page</span>
-        <input id="crUrl" placeholder="https://app.example.com/login"></label>
+        <input id="crUrl" placeholder="https://app.example.com/login"></label>`}
       <label class="f"><span>Notes (optional)</span>
         <input id="crNotes" placeholder="tenant admin, MFA disabled in staging"></label>
       <div class="row" style="margin-top:.5rem">
-        <button class="btn btn-primary btn-sm" onclick="saveCred()">Save credential</button>
+        <button class="btn btn-primary btn-sm" onclick="saveCred()">Save access</button>
         <span class="hint">stored sealed · never sent to the model</span>
       </div>
     </div>
@@ -1152,8 +1165,24 @@ async function loadCredentials() {
   if (S.tab === 'access' && $('#pane')) { $('#pane').innerHTML = tabAccess(S.state || {task: {id: S.task}}); }
 }
 
+function setCredMode(mode) {
+  S.credMode = mode;
+  $('#pane').innerHTML = tabAccess(S.state || {task: {id: S.task}});
+}
+
 async function saveCred() {
   const role = ($('#crRole').value || '').trim().toLowerCase();
+  if (S.credMode === 'session') {
+    const curl = ($('#crCurl').value || '').trim();
+    if (!role || !curl) { toast('role and a curl request are required', 'err'); return; }
+    const j = await api('/api/credentials', {task: S.task, role, mode: 'session', curl,
+                                            notes: $('#crNotes').value});
+    if (j.error) { toast(j.error, 'err'); return; }
+    S.creds = j.credentials || [];
+    toast('Session imported for ' + role);
+    $('#pane').innerHTML = tabAccess(S.state || {task: {id: S.task}});
+    return;
+  }
   const username = ($('#crUser').value || '').trim();
   const password = $('#crPass').value || '';
   const login_url = ($('#crUrl').value || '').trim();

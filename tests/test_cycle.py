@@ -643,6 +643,50 @@ class CycleTest(unittest.TestCase):
         self.assertIn("denied", anon)
         srv.shutdown()
 
+    def test_imported_curl_session_replays(self):
+        import http.server
+        import threading
+
+        from titan.guard import Guard, Scope
+        from titan.tools import Ctx, parse_curl, t_http_request, t_login
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                ok = "sid=ok" in (self.headers.get("Cookie") or "")
+                body = "SECRET PANEL" if ok else "denied"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+
+        curl = f"curl '{base}/private' -H 'Cookie: sid=ok; csrftoken=zz' -H 'X-CSRF-Token: zz'"
+        parsed = parse_curl(curl)
+        self.assertEqual(parsed["cookies"]["sid"], "ok")
+
+        tid = self.eng.new_task("session", scope=[{"kind": "url", "value": f"{base}/"}])
+        store = self.eng.store
+        store.add_session_credential(tid, "admin", parsed, "harness")
+        listed = store.credentials(tid)
+        self.assertEqual(listed[0]["mode"], "session")
+        self.assertNotIn("sid=ok", str(listed))
+
+        ctx = Ctx(store=store, settings=self.eng.settings, task_id=tid, agent="worker",
+                  worker="w1", workdir=self.eng.run_workdir(tid),
+                  guard=Guard(store, self.eng.settings, tid, "w1", Scope(store.scope(tid))),
+                  pacer=None)
+        out = t_login(ctx, role="admin")
+        self.assertIn("imported curl session", out)
+        self.assertIn("SECRET PANEL", t_http_request(ctx, url=f"{base}/private", role="admin"))
+        self.assertIn("denied", t_http_request(ctx, url=f"{base}/private"))
+        srv.shutdown()
+
     def test_wildcards_and_plain_language_expand(self):
         tid = self.eng.new_task("wildcards", scope=[])
         s = self.eng.store

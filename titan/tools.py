@@ -347,6 +347,80 @@ def t_webfetch(c: Ctx, url: str, method: str = "GET", headers: dict | None = Non
 
 
 # ================================================================= credentialed access
+def parse_curl(text: str) -> dict:
+    """Read a logged-in curl command into url/method/headers/cookies.
+
+    Accepts the shapes browsers and Burp produce: 'curl "https://x" -H "Cookie: a=b"',
+    multi-line with backslashes, --cookie, --header, -b, -X, --url.
+    """
+    import shlex
+
+    raw = (text or "").replace("\\\n", " ").replace("\n", " ").strip()
+    if raw.lower().startswith("curl "):
+        raw = raw[5:]
+    try:
+        parts = shlex.split(raw)
+    except ValueError:
+        parts = raw.split()
+    url, method, headers, cookies = "", "", {}, {}
+    i = 0
+    while i < len(parts):
+        tok = parts[i]
+        nxt = parts[i + 1] if i + 1 < len(parts) else ""
+        low = tok.lower()
+        if low in ("-h", "--header") and nxt:
+            k, _, v = nxt.partition(":")
+            if k.strip() and v:
+                name = k.strip()
+                if name.lower() == "cookie":
+                    for kv in v.split(";"):
+                        kk, _, vv = kv.strip().partition("=")
+                        if kk:
+                            cookies[kk] = vv
+                else:
+                    headers[name] = v.strip()
+            i += 2
+            continue
+        if low in ("-b", "--cookie") and nxt:
+            for kv in nxt.split(";"):
+                kk, _, vv = kv.strip().partition("=")
+                if kk:
+                    cookies[kk] = vv
+            i += 2
+            continue
+        if low in ("-x", "--request") and nxt:
+            method = nxt.upper()
+            i += 2
+            continue
+        if low == "--url" and nxt:
+            url = nxt
+            i += 2
+            continue
+        if low in ("-d", "--data", "--data-raw", "--data-binary", "-f", "--form") and nxt:
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        if not url and re.match(r"^https?://", tok):
+            url = tok
+        i += 1
+    if not url:
+        m = re.search(r"https?://[^\s'\"]+", text or "")
+        url = m.group(0) if m else ""
+    if cookies:
+        headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    return {"url": url, "method": method or "GET", "headers": headers, "cookies": cookies}
+
+
+def _session_headers(c: Ctx, role: str) -> dict:
+    cred = c.store.credential(c.task_id, role)
+    if not cred or cred.get("mode") != "session":
+        return {}
+    return cred.get("session", {}).get("headers", {})
+
+
+
 def _auth_dir(c: Ctx) -> Path:
     d = Path(c.workdir) / ".auth"
     d.mkdir(parents=True, exist_ok=True)
@@ -436,6 +510,25 @@ def t_login(c: Ctx, role: str = "user", login_url: str = "", username: str = "",
         roles = ", ".join(x["role"] for x in c.store.credentials(c.task_id)) or "none"
         return f"ERROR: no credential '{role}'. Stored roles: {roles}. Ask the operator to add access."
     url = cred.get("login_url") or ""
+    if cred.get("mode") == "session":
+        session = cred.get("session") or {}
+        headers = session.get("headers") or {}
+        cookies = session.get("cookies") or {}
+        import http.cookiejar as _cj
+
+        jar = _cj.CookieJar()
+        from urllib.parse import urlparse as _up
+
+        host = _up(session.get("url") or url).hostname or ""
+        for k, v in cookies.items():
+            jar.set_cookie(_cj.Cookie(0, k, v, None, False, host, False, False, "/",
+                                      True, False, None, False, None, None, {}))
+        path = _save_cookies(c, role, jar)
+        names = sorted(cookies) or ["(none)"]
+        return (f"role={role} (imported curl session) cookies={names} "
+                f"headers={sorted(headers)}\n"
+                f"no login request needed — use http_request(role='{role}', ...) "
+                f"or bash curl -b {path} ...")
     if not url:
         return f"ERROR: credential '{role}' has no login URL."
     host = re.sub(r"^https?://", "", url).split("/")[0]
@@ -498,12 +591,20 @@ def t_http_request(c: Ctx, url: str, role: str = "", method: str = "GET", data: 
     host = re.sub(r"^https?://", "", url).split("/")[0]
     if c.guard is not None and not c.guard.scope.allows_host(host.split(":")[0]):
         return f"ERROR: {host} is outside the authorized scope."
-    jar = _load_cookies(c, role) if role else None
-    if role and jar is None:
-        return (f"ERROR: no session for role '{role}' — call login(role='{role}') first.")
+    session_hdrs = _session_headers(c, role) if role else {}
+    jar = None if session_hdrs else (_load_cookies(c, role) if role else None)
+    if role and not session_hdrs and jar is None:
+        return (f"ERROR: no session for role '{role}' — call login(role='{role}') first, "
+                f"or import a logged-in curl request on the Access tab.")
+    if role and jar is None and not session_hdrs:
+        import http.cookiejar as _cj
+
+        jar = _cj.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar)) if jar \
         else urllib.request.build_opener()
     hdrs = {"User-Agent": c.settings.user_agent, "Accept": "*/*"}
+    if session_hdrs:
+        hdrs.update({str(k): str(v) for k, v in session_hdrs.items()})
     hdrs.update({str(k): str(v) for k, v in (headers or {}).items()})
     body = None
     if json_body is not None:

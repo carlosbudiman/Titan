@@ -146,7 +146,7 @@ indexes `skills/` (12 skills). No network, no service, no root.
 **Credentialed (greybox) testing.** *Access* tab: role, username, password and login
 page. The password is sealed at rest (`~/.titan/.vault.key`, 0600) and never reaches the
 model or the transcript: workers call `login(role)` to establish a session and
-`http_request(role, …)` for authenticated surfaces. The login host must be in scope.
+`http_request(role, …)` for authenticated surfaces. A role can also be imported from a logged-in `curl` command (Cookie / Authorization headers) instead of a password. The login host must be in scope.
 
 Optional editable install, only if something else needs `import titan`:
 

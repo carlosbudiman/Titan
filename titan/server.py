@@ -472,6 +472,21 @@ def serve(settings, task_id: int = 0) -> int:
                 if not store.get_task(tid):
                     return self._json({"error": "unknown task"}, 400)
                 role = str(body.get("role") or "user").strip().lower()
+                mode = str(body.get("mode") or "password").strip().lower()
+                if mode == "session":
+                    from .tools import parse_curl
+
+                    curl_text = str(body.get("curl") or "")
+                    parsed = parse_curl(curl_text)
+                    if not parsed["url"]:
+                        return self._json({"error": "could not find a URL in that curl command"}, 400)
+                    if not (parsed["cookies"] or parsed["headers"].get("Authorization")):
+                        return self._json({"error": "that request carries no Cookie or Authorization "
+                                                    "header — it is not a logged-in session"}, 400)
+                    store.add_session_credential(tid, role, parsed, str(body.get("notes") or ""))
+                    store.log(tid, "operator", "access",
+                              f"session credential '{role}' imported for {parsed['url']}")
+                    return self._json({"credentials": store.credentials(tid)})
                 username = str(body.get("username") or "").strip()
                 password = str(body.get("password") or "")
                 login_url = str(body.get("login_url") or "").strip()
@@ -507,8 +522,19 @@ def serve(settings, task_id: int = 0) -> int:
                           worker="console", workdir=workdir,
                           guard=Guard(store, settings, tid, "console", Scope(store.scope(tid))),
                           pacer=None)
-                out = t_login(ctx, role=role)
-                ok = "session established" in out
+                cred = store.credential(tid, role)
+                if cred and cred.get("mode") == "session":
+                    from .tools import t_http_request
+
+                    url = (cred.get("session") or {}).get("url") or ""
+                    out = t_http_request(ctx, url=url, role=role)
+                    m = re.search(r"status=(\d+)", out)
+                    code = int(m.group(1)) if m else 0
+                    ok = 200 <= code < 400
+                    out = f"session replay → status={code}\n" + out[:600]
+                else:
+                    out = t_login(ctx, role=role)
+                    ok = "session established" in out or "imported curl session" in out
                 store.log(tid, "operator", "access",
                           f"login test '{role}': {'ok' if ok else 'failed'}")
                 return self._json({"ok": ok, "result": out})

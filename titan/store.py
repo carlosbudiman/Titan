@@ -1304,6 +1304,21 @@ class Store:
                        (login_url or "").strip(), json.dumps(fields or {}),
                        (notes or "")[:500], now()))
 
+    def add_session_credential(self, task_id: int, role: str, session: dict,
+                               notes: str = "") -> int:
+        """A role captured from an already-authenticated request instead of a login."""
+        from . import secrets as _secrets
+
+        role = (role or "user").strip().lower()[:40] or "user"
+        home = Path(self.path).parent
+        self.x("DELETE FROM credentials WHERE task_id=? AND role=?", (task_id, role))
+        return self.x("INSERT INTO credentials(task_id,role,username,secret,login_url,fields,"
+                      "notes,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                      (task_id, role, "session",
+                       _secrets.seal(home, json.dumps(session)),
+                       (session.get("url") or "").strip(),
+                       json.dumps({"mode": "session"}), (notes or "")[:500], now()))
+
     def credentials(self, task_id: int) -> list[dict]:
         """Masked view for the API and the prompt: never includes the password."""
         out = []
@@ -1315,7 +1330,9 @@ class Store:
                 d["fields"] = json.loads(d.get("fields") or "{}")
             except Exception:
                 d["fields"] = {}
-            d["hint"] = "••••" if d["has_password"] else "(no password)"
+            d["mode"] = d["fields"].get("mode", "password")
+            d["hint"] = ("session" if d["mode"] == "session" else
+                         ("••••" if d["has_password"] else "(no password)"))
             out.append(d)
         return out
 
@@ -1328,11 +1345,20 @@ class Store:
         if not r:
             return None
         d = dict(r)
-        d["password"] = _secrets.unseal(Path(self.path).parent, d.get("secret") or "")
+        blob = _secrets.unseal(Path(self.path).parent, d.get("secret") or "")
         try:
             d["fields"] = json.loads(d.get("fields") or "{}")
         except Exception:
             d["fields"] = {}
+        d["mode"] = d["fields"].get("mode", "password")
+        if d["mode"] == "session":
+            try:
+                d["session"] = json.loads(blob or "{}")
+            except Exception:
+                d["session"] = {}
+            d["password"] = ""
+        else:
+            d["password"] = blob
         return d
 
     def delete_credential(self, task_id: int, role: str = "", cid: int = 0) -> int:
