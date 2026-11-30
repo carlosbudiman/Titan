@@ -2149,7 +2149,7 @@ function graphHtml(g) {
   edges.forEach(e => (parentsOf[e.dst] = parentsOf[e.dst] || []).push(e.src));
   nodes.forEach(n => { laneOf[n.id] = goalIds.has(n.id) ? n.id : nearestGoal(n.id); });
 
-  const W = 240, H = 58, PAD = 40;
+  const W = 252, H = 64, PAD = 40;
   const ROW_GAP = 12, COL_GAP = 56, LANE_HEAD = 34, LANE_GAP = 26;
   const lanes = [0, ...[...goalIds].sort((a, b) => a - b)];
   const layout = {}; const laneBoxes = [];
@@ -2217,15 +2217,20 @@ function graphHtml(g) {
 
   let lanesSvg = '';
   (laneBoxes || []).forEach((b, i) => {
+    const headW = Math.min(560, b.x1 - b.x0);
+    let head = b.label;
+    const charW2 = s => [...s].reduce((a, c) => a + (c === ' ' ? 3.3 : (c >= 'A' && c <= 'Z' ? 7.1 : 6.2)), 0);
+    while (head.length > 4 && charW2(head) > headW - 24) head = head.slice(0, -1);
+    if (head !== b.label) head = head.replace(/\s+\S*$/, '') + '…';
     lanesSvg += `<g class="glane" style="cursor:pointer" onclick="focusLane(${i})">
       <title>${esc(b.label)} — click to zoom into this goal</title>
       <rect x="${b.x0}" y="${b.y - 30}" width="${b.x1 - b.x0}" height="${b.h + 30}" rx="12"
         fill="${brand}" fill-opacity=".05" stroke="${dim}" stroke-opacity=".55"
         stroke-dasharray="7 5"/>
-      <rect x="${b.x0}" y="${b.y - 30}" width="${Math.min(560, b.x1 - b.x0)}" height="21" rx="9"
+      <rect x="${b.x0}" y="${b.y - 30}" width="${headW}" height="21" rx="9"
         fill="${brand}" fill-opacity=".13"/>
       <text x="${b.x0 + 12}" y="${b.y - 15}" fill="${brand}" font-size="11.5" font-weight="600"
-        letter-spacing=".05em">${esc(b.label)}</text></g>`;
+        letter-spacing=".05em">${esc(head)}</text></g>`;
   });
 
   let nodesSvg = '';
@@ -2235,15 +2240,42 @@ function graphHtml(g) {
     const sel = n.id === S.nodeSel;
     const live = liveSet.has(n.id);
     const label = (n.label || '').replace(/\s+/g, ' ').trim() || ('(' + n.kind + ')');
-    const lines = []; let rest = label; const max = 30;
-    while (rest && lines.length < 3) {
-      if (rest.length <= max) { lines.push(rest); rest = ''; break; }
-      let cut = rest.lastIndexOf(' ', max);
-      if (cut < max * 0.55) cut = max;
-      lines.push(rest.slice(0, cut).trim());
-      rest = rest.slice(cut).trim();
+    // wrap by measured width, not by character count, so nothing leaves the card
+    const charW = ch => {
+      const c = ch.codePointAt(0);
+      if (c >= 0x2e80) return 11.5;              // CJK / wide glyphs
+      if (ch >= 'A' && ch <= 'Z') return 7.3;
+      if ('iljtfrI.,:;\'!|[]'.includes(ch)) return 3.7;
+      if (ch === ' ') return 3.3;
+      if ('mwMW@'.includes(ch)) return 9.7;
+      return 6.4;
+    };
+    const widthOf = s => [...s].reduce((a, c) => a + charW(c), 0);
+    const wrapPx = (s, maxPx) => {
+      const out = []; let cur = '', w = 0;
+      for (const ch of s) {
+        const cw = charW(ch);
+        if (w + cw > maxPx && cur) {
+          const sp = cur.lastIndexOf(' ');
+          if (sp > cur.length * 0.4) {
+            out.push(cur.slice(0, sp));
+            cur = cur.slice(sp + 1); w = widthOf(cur);
+          } else { out.push(cur); cur = ''; w = 0; }
+        }
+        cur += ch; w += cw;
+      }
+      if (cur) out.push(cur);
+      return out;
+    };
+    const maxPx = W - 26;
+    let lines = wrapPx(label, maxPx);
+    if (lines.length > 3) {
+      lines = lines.slice(0, 3);
+      let last = lines[2];
+      while (last && widthOf(last + '…') > maxPx) last = last.slice(0, -1);
+      lines[2] = last.replace(/\s+\S*$/, '') + '…';
     }
-    if (rest && lines.length) lines[lines.length - 1] = lines[lines.length - 1].replace(/\s*\S*$/, '') + '…';
+    while (lines.length < 3) lines.push('');
     const stateText = live ? 'running' : (n.state === 'running' ? 'stale' : (n.state && n.state !== 'open' ? n.state : ''));
     nodesSvg += `<g class="gnode ${live ? 'live-node' : ''}" data-id="${n.id}"
         transform="translate(${p.x},${p.y})" style="cursor:grab">
@@ -2251,10 +2283,13 @@ function graphHtml(g) {
       <rect width="${W}" height="${H}" rx="8" fill="${surface}"
         stroke="${sel ? brand : border}" stroke-width="${sel ? 2.6 : (live ? 2.2 : 1.3)}"/>
       <rect width="4" height="${H}" rx="2" fill="${border}"/>
-      <text x="12" y="14" fill="${dim}" font-size="10">${esc(n.kind)} #${n.id}${stateText ? ' · ' + esc(stateText) : ''}</text>
-      <text x="12" y="29" fill="${fg}" font-size="11.5">${esc(lines[0] || '')}</text>
-      <text x="12" y="43" fill="${fg}" font-size="11.5">${esc(lines[1] || '')}</text>
-      <text x="12" y="55" fill="${dim}" font-size="10.5">${esc(lines[2] || '')}</text>
+      <clipPath id="gc${n.id}"><rect x="8" y="2" width="${W - 14}" height="${H - 4}" rx="6"/></clipPath>
+      <g clip-path="url(#gc${n.id})">
+      <text x="12" y="15" fill="${dim}" font-size="10">${esc(n.kind)} #${n.id}${stateText ? ' · ' + esc(stateText) : ''}</text>
+      <text x="12" y="32" fill="${fg}" font-size="11.5">${esc(lines[0])}</text>
+      <text x="12" y="47" fill="${fg}" font-size="11.5">${esc(lines[1])}</text>
+      <text x="12" y="61" fill="${dim}" font-size="10.5">${esc(lines[2])}</text>
+      </g>
       ${live ? `<circle cx="${W - 12}" cy="13" r="4" fill="${brand}">
         <animate attributeName="opacity" values="1;0.2;1" dur="1.4s" repeatCount="indefinite"/></circle>` : ''}
       </g>`;
@@ -2289,7 +2324,7 @@ function graphHtml(g) {
 }
 
 function gnodePath(a, b) {
-  const W = 240, H = 58;
+  const W = 252, H = 64;
   // stop short of the target so the arrowhead is not hidden under the node card
   const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x - 12, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
   return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
@@ -2339,7 +2374,7 @@ function graphFit() {
   const layout = S.graphLayout || {};
   const ids = Object.keys(layout);
   if (!ids.length) return;
-  const W = 215, H = 58, pad = 60;
+  const W = 252, H = 64, pad = 60;
   let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
   ids.forEach(id => {
     const p = (S.graphPos && S.graphPos[id]) || layout[id];
