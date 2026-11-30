@@ -581,6 +581,20 @@ class CycleTest(unittest.TestCase):
         s.add_scope(tid, "domain", "cloudflare-dns.com", "approved:bash from w1")
         self.assertNotIn("cloudflare-dns.com", {e["value"] for e in s.scope(tid)})
 
+    def test_wildcards_and_plain_language_expand(self):
+        tid = self.eng.new_task("wildcards", scope=[])
+        s = self.eng.store
+        s.add_scope(tid, "domain", "*.acme.io", "operator")
+        s.add_scope(tid, "domain", "acme.io/*", "operator")
+        s.add_scope(tid, "domain", "anything that links to acme.io", "operator")
+        s.add_scope(tid, "domain", "all subdomains of api.acme.io", "operator")
+        s.add_scope(tid, "cidr", "10.0.0.0/24", "operator")
+        values = sorted(e["value"] for e in s.scope(tid))
+        self.assertEqual(values.count("acme.io"), 1)
+        self.assertIn("api.acme.io", values)
+        self.assertIn("10.0.0.0/24", values)
+        self.assertFalse(any("*" in v for v in values))
+
     def test_shadow_it_scan_records_assets(self):
         import json as _json
         import types

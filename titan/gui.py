@@ -1358,7 +1358,8 @@ function tabScope(d, info) {
         </span>
       </div>
       <div class="hint" style="margin-bottom:.35rem">hosts and networks the engagement may touch —
-        the guard refuses everything else.</div>
+        the guard refuses everything else. Wildcards are fine: <code>*.example.com</code>,
+        <code>example.com/*</code>, or a sentence like "anything that links to example.com".</div>
       <div style="font-size:var(--fs-11);text-transform:uppercase;letter-spacing:.05em;color:var(--dim);
         margin:.3rem 0">Domains · ${domains.length}</div>
       ${list(domains, 'No domains in scope.')}
@@ -1374,7 +1375,7 @@ function tabScope(d, info) {
           <option value="url">url (host:port)</option>
         </select>
         <input id="scopeValue" class="input input-sm input-bordered" style="flex:1"
-          placeholder="example.com, 10.0.0.0/24, https://app:8443">
+          placeholder="example.com, *.example.com, 10.0.0.0/24, https://app:8443">
         <button class="btn btn-primary btn-sm" onclick="addScopeEntry()">Add</button>
       </div>
     </div>
@@ -2374,18 +2375,53 @@ async function readSkill(name) {
 }
 
 /* ---------- new engagement ---------- */
+const DRAFT_KEY = 'titan-engagement-draft';
+
+function draftRead() {
+  try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (e) { return null; }
+}
+function draftSave() {
+  if (S.view !== 'new') return;
+  const d = {goal: $('#nGoal').value, scope: $('#nScope').value, title: $('#nTitle').value,
+             workdir: $('#nWorkdir').value, mode: $('#nMode').value, at: Date.now()};
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch (e) {}
+  const note = $('#nDraftNote');
+  if (note) note.textContent = 'draft saved ' + new Date(d.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+}
+function draftClear() {
+  try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+  ['nGoal', 'nScope', 'nTitle', 'nWorkdir'].forEach(id => { const el = $('#' + id); if (el) el.value = ''; });
+  const m = $('#nMode'); if (m) m.value = 'autonomous';
+  const note = $('#nDraftNote'); if (note) note.textContent = 'draft cleared';
+  toast('Draft discarded');
+}
+
 function showNew() {
   S.view = 'new'; S.task = 0; $('#menuHost').innerHTML = '';
   $('#crumbs').innerHTML = '<span>New engagement</span>'; $('#live').innerHTML = '';
   renderSidebar();
+  const draft = draftRead();
+  const opts = S.tasks.map(t => `<option value="${t.id}">#${t.id} ${esc(t.title || t.goal || '')}</option>`).join('');
   $('#main').innerHTML = `
     <div class="pagehead"><div><h2>New engagement</h2>
-      <div class="goal">One objective, an authorized scope and a directory for its artifacts.</div></div></div>
+      <div class="goal">One objective, an authorized scope and a directory for its artifacts.
+        Whatever you type here is kept as a draft until you create or discard it.</div></div></div>
     <div class="card" style="max-width:56rem">
+      ${S.tasks.length ? `<div class="row" style="margin-bottom:.6rem;gap:.4rem">
+        <span class="hint" style="margin:0">Start from</span>
+        <select id="nCopy" class="select select-bordered select-sm" style="flex:1;max-width:22rem">
+          <option value="">blank engagement</option>${opts}
+        </select>
+        <button class="btn btn-sm" onclick="copyFromTask($('#nCopy').value)">Copy</button>
+      </div>` : ''}
       <label class="f"><span>Goal — the end state you must prove</span>
         <textarea id="nGoal" placeholder="Find and prove the highest-impact unauthenticated entry point on app.example.com"></textarea></label>
-      <label class="f"><span>Authorized targets — one per line, kind=value (domain, url, ip, cidr, keyword)</span>
-        <textarea id="nScope" placeholder="domain=example.com"></textarea></label>
+      <label class="f"><span>Authorized targets — one per line; a host, kind=value, a wildcard
+        (*.example.com, example.com/*) or a plain sentence ("anything that links to example.com")</span>
+        <textarea id="nScope" placeholder="example.com
+*.example.com
+10.0.0.0/24
+anything that links to example.com"></textarea></label>
       <div class="grid2">
         <label class="f"><span>Title (optional)</span>
           <input id="nTitle" placeholder="Acme — external web assessment"></label>
@@ -2400,9 +2436,40 @@ function showNew() {
       <div class="row" style="margin-top:.7rem">
         <button class="pri" onclick="createTask()" id="nCreate">Create engagement</button>
         <button class="ghost" onclick="cancelNew()">Cancel</button>
-        <span id="nMsg" class="hint"></span></div>
+        <button class="ghost" onclick="draftClear()">Discard draft</button>
+        <span id="nMsg" class="hint"></span>
+        <span id="nDraftNote" class="hint" style="margin-left:auto"></span></div>
     </div>`;
+  ['nGoal', 'nScope', 'nTitle', 'nWorkdir', 'nMode'].forEach(id => {
+    const el = $('#' + id);
+    el.addEventListener('input', draftSave);
+    el.addEventListener('change', draftSave);
+  });
+  if (draft) {
+    $('#nGoal').value = draft.goal || ''; $('#nScope').value = draft.scope || '';
+    $('#nTitle').value = draft.title || ''; $('#nWorkdir').value = draft.workdir || '';
+    if (draft.mode) $('#nMode').value = draft.mode;
+    const when = draft.at ? new Date(draft.at).toLocaleString([], {month: 'short', day: 'numeric',
+      hour: '2-digit', minute: '2-digit'}) : '';
+    $('#nDraftNote').textContent = 'draft restored · ' + when;
+  }
   $('#nGoal').focus();
+}
+
+async function copyFromTask(id) {
+  if (!id) return;
+  const j = await api('/api/state?task=' + encodeURIComponent(id));
+  if (j.error || !j.task) { toast(j.error || 'Could not load that engagement', 'err'); return; }
+  const d = j.task;
+  const entries = ((j.scope || {}).entries) || [];
+  $('#nGoal').value = d.goal || '';
+  $('#nScope').value = entries.map(e => `${e.kind}=${e.value}`).join('\n');
+  const src = d.title || ('#' + d.id);
+  $('#nTitle').value = src + ' (copy)';
+  $('#nWorkdir').value = d.workdir || '';
+  if (d.mode) $('#nMode').value = d.mode;
+  draftSave();
+  toast('Copied goal and ' + entries.length + ' scope entries from #' + d.id);
 }
 
 function cancelNew() { if (S.tasks.length) selectTask(S.tasks[0].id); else goGlobal('settings'); }
@@ -2424,6 +2491,7 @@ async function createTask() {
     btn.disabled = false; btn.textContent = 'Create engagement';
     $('#nMsg').textContent = j.error; toast(j.error, 'err'); return;
   }
+  try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
   await loadTasks(); toast('Engagement #' + j.task + ' created');
   await selectTask(j.task);
 }

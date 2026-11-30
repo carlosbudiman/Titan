@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -540,6 +541,8 @@ class Store:
         from urllib.parse import urlparse
 
         v = (value or "").strip().lower()
+        v = re.sub(r"^\*+\.?", "", v)
+        v = re.sub(r"/\*+$", "", v).rstrip("/")
         if not v or len(v) > 253 or any(c in v for c in " \\()'\"`"):
             return False
         if kind == "exclude":
@@ -573,6 +576,9 @@ class Store:
 
         kind = (kind or "").strip().lower()
         value = (value or "").strip()
+        # wildcards are scope shorthand: *.example.com / example.com/* / example.com/
+        value = re.sub(r"^\*+\.?", "", value)
+        value = re.sub(r"/\*+$", "", value).rstrip("/")
         if ":" in value:
             pre, rest = value.split(":", 1)
             pre = pre.strip().lower()
@@ -620,6 +626,14 @@ class Store:
         raw = (text or "").strip()
         if not raw:
             return []
+        # natural-language scope: "anything that links to X", "all subdomains of X",
+        # "related to X" — the target is still a host
+        phrase = re.match(
+            r"^(?:anything|everything|all(?:\s+the)?(?:\s+subdomains)?|any\s+host|hosts?)\b"
+            r".*?\b(?:links?\s+to|related\s+to|under|of|for|to|from)\s+(.+)$",
+            raw, re.I)
+        if phrase:
+            raw = phrase.group(1)
         found: list[tuple[str, str]] = []
         seen = set()
 
@@ -654,6 +668,7 @@ class Store:
                 continue                      # already covered by the url entry
             if raw[m.start() - 1:m.start()] in ("%", "\\"):
                 continue                      # %2facme.io / escaped literal, not a host
+            tok = re.sub(r"^\*+\.", "", tok)
             push("domain", tok)
         if not found:
             # a single bare token is taken at face value, kind and all
@@ -726,6 +741,20 @@ class Store:
             else:
                 if self.add_scope_candidate(task_id, host, "enumeration", "found in enumeration", ""):
                     queued += 1
+        # shadow IT: a third-party tenant the engagement depends on is part of the
+        # attack surface too — adopted only when the operator allows auto-add
+        for a in self.assets(task_id, limit=2000):
+            if a.get("type") != "service":
+                continue
+            extra = a.get("extra") or {}
+            host = (a.get("domain") or "").strip().lower()
+            if not extra.get("shadow_it") or not host or self.is_infrastructure(host):
+                continue
+            if any(host == e["value"] for e in self.scope(task_id)):
+                continue
+            if policy.get("auto_any") and self.valid_target("domain", host):
+                self.add_scope(task_id, "subdomain", host, "shadow:" + str(extra.get("provider") or "service"))
+                added += 1
         if added:
             sc = Scope(self.scope(task_id))
         return {"added": added, "queued": queued}
