@@ -540,6 +540,17 @@ def serve(settings, task_id: int = 0) -> int:
                 return self._json({"ok": ok, "result": out})
 
 
+            if path == "/api/goal":
+                tid = int(body.get("task") or 0)
+                text = str(body.get("text") or "").strip()
+                if not store.get_task(tid):
+                    return self._json({"error": "unknown task"}, 400)
+                if len(text) < 5:
+                    return self._json({"error": "a goal needs a sentence to be measurable"}, 400)
+                nid = store.add_node(tid, "goal", {"text": text}, origin="operator")
+                store.log(tid, "operator", "goals", "goal added: " + text[:120])
+                return self._json({"id": nid, "goals": store.goals(tid)})
+
             if path == "/api/scope/add":
                 tid = int(body.get("task") or 0)
                 kind = str(body.get("kind") or "").strip()

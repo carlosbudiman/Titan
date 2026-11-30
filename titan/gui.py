@@ -1228,7 +1228,11 @@ function tabOverview(d) {
   </div>
 
   <div class="grid2">
-    <div class="card"><h3 style="margin:0 0 .5rem;font-size:var(--fs-15)">Goals</h3>
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:.5rem">
+        <h3 style="margin:0;font-size:var(--fs-15)">Goals</h3>
+        <button class="btn btn-xs btn-ghost" onclick="addGoal()">＋ Goal</button>
+      </div>
       ${ov.goals.map(g => `<div class="row" style="margin-bottom:.3rem;align-items:flex-start">
         <span class="chip s-${esc(g.state)}">${esc(g.state)}</span><span>${esc(g.text)}</span></div>`).join('')
         || '<span class="muted">none</span>'}
@@ -2114,47 +2118,69 @@ function graphHtml(g) {
   const keep = new Set(nodes.map(n => n.id));
   const edges = (g.edges || []).filter(e => keep.has(e.src) && keep.has(e.dst));
 
-  // ---- layout: levels from provenance, wrapped so the graph grows sideways, not down
+  // ---- layout: one horizontal lane per goal; columns flow left to right inside it
   const level = {}; const kids = {};
   edges.forEach(e => (kids[e.src] = kids[e.src] || []).push(e.dst));
   const roots = nodes.filter(n => n.kind === 'begin' || !edges.some(e => e.dst === n.id));
-  const q = roots.map(n => [n.id, 0]); roots.forEach(n => level[n.id] = 0);
-  while (q.length) {
-    const [id, lv] = q.shift();
-    (kids[id] || []).forEach(k => { if (level[k] === undefined) { level[k] = lv + 1; q.push([k, lv + 1]); } });
+  const queue = roots.map(n => [n.id, 0]); roots.forEach(n => (level[n.id] = 0));
+  while (queue.length) {
+    const [id, lv] = queue.shift();
+    (kids[id] || []).forEach(k => {
+      if (level[k] === undefined) { level[k] = lv + 1; queue.push([k, lv + 1]); }
+    });
   }
   nodes.forEach(n => { if (level[n.id] === undefined) level[n.id] = 0; });
 
-  const W = 240, H = 58, GX = 104, GY = 18, PAD = 40;
-  const parents = {};
-  edges.forEach(e => (parents[e.dst] = parents[e.dst] || []).push(e.src));
+  const byId = {}; nodes.forEach(n => (byId[n.id] = n));
+  const goalIds = new Set(nodes.filter(n => n.kind === 'goal').map(n => n.id));
+  const laneOf = {};
+  const nearestGoal = id => {                    // closest goal above a node
+    const seen = new Set(); const stack = [id]; let hops = 0;
+    while (stack.length && hops < 120) {
+      const cur = stack.pop(); hops++;
+      for (const p of (parentsOf[cur] || [])) {
+        if (goalIds.has(p)) return p;
+        if (!seen.has(p)) { seen.add(p); stack.push(p); }
+      }
+    }
+    return 0;
+  };
+  const parentsOf = {};
+  edges.forEach(e => (parentsOf[e.dst] = parentsOf[e.dst] || []).push(e.src));
+  nodes.forEach(n => { laneOf[n.id] = goalIds.has(n.id) ? n.id : nearestGoal(n.id); });
 
-  // ---- layered left-to-right flow: column = depth, row settled by parent barycentre
-  const byDepth = {};
-  nodes.forEach(n => (byDepth[level[n.id]] = byDepth[level[n.id]] || []).push(n));
-  const yOf = {};
-  const depths = Object.keys(byDepth).map(Number).sort((a, b) => a - b);
-  depths.forEach((d, di) => {
-    const rank = {begin: 0, goal: 1, hint: 2, fact: 3, finding: 4, intent: 5};
-    const col = byDepth[d].slice().sort((x, y) => (rank[x.kind] ?? 9) - (rank[y.kind] ?? 9)
-      || x.id - y.id);
-    col.forEach((n, i) => {
-      const ps = (parents[n.id] || []).filter(pid => yOf[pid] !== undefined);
-      yOf[n.id] = ps.length ? ps.reduce((s, pid) => s + yOf[pid], 0) / ps.length : i * (H + GY);
+  const W = 240, H = 58, PAD = 40;
+  const ROW_GAP = 12, COL_GAP = 56, LANE_HEAD = 34, LANE_GAP = 26;
+  const lanes = [0, ...[...goalIds].sort((a, b) => a - b)];
+  const layout = {}; const laneBoxes = [];
+  let yCursor = 44;
+  lanes.forEach(laneId => {
+    const members = nodes.filter(n => laneOf[n.id] === laneId);
+    if (!members.length) return;
+    const cols = {};
+    const minLv = Math.min(...members.map(n => level[n.id]));
+    members.forEach(n => (cols[level[n.id] - minLv] = cols[level[n.id] - minLv] || []).push(n));
+    let rows = 1;
+    Object.values(cols).forEach(c => (rows = Math.max(rows, c.length)));
+    const laneH = LANE_HEAD + rows * (H + ROW_GAP) - ROW_GAP + 12;
+    let x0 = PAD - 14, x1 = PAD;
+    Object.keys(cols).forEach(c => {
+      cols[c].sort((a, b) => a.id - b.id).forEach((n, i) => {
+        const x = PAD + Number(c) * (W + COL_GAP);
+        const y = yCursor + LANE_HEAD + i * (H + ROW_GAP);
+        layout[n.id] = {x, y};
+        x1 = Math.max(x1, x + W);
+      });
     });
-    col.sort((a, b) => yOf[a.id] - yOf[b.id]);
-    let cursor = -Infinity;
-    col.forEach(n => {
-      yOf[n.id] = Math.max(yOf[n.id], cursor + H + GY);
-      cursor = yOf[n.id];
-    });
+    laneBoxes.push({x0, x1: x1 + 14, y: yCursor, h: laneH, laneId,
+                    label: laneId
+                      ? `GOAL #${laneId} · ${(byId[laneId] && byId[laneId].label) || 'goal'}`
+                      : 'SHARED / OPENING'});
+    yCursor += laneH + LANE_GAP;
   });
-  const yMin = Math.min(...nodes.map(n => yOf[n.id]));
-  const layout = {};
-  nodes.forEach(n => {
-    layout[n.id] = {x: PAD + level[n.id] * (W + GX), y: PAD + (yOf[n.id] - yMin)};
-  });
+  const yMin = Math.min(...nodes.map(n => layout[n.id].y));
   S.graphLayout = layout;
+  S.graphLanes = laneBoxes;
   const pos = id => (S.graphPos && S.graphPos[id]) || layout[id] || {x: 0, y: 0};
 
   const css = getComputedStyle(document.documentElement);
@@ -2187,6 +2213,19 @@ function graphHtml(g) {
       d="${gnodePath(a, b)}" fill="none" stroke="${hot ? brand : dim}"
       stroke-opacity="${hot ? 1 : .95}" stroke-width="${hot ? 2 : 1.5}"
       marker-end="url(#${hot ? 'garrow-hot' : 'garrow'})"/>`;
+  });
+
+  let lanesSvg = '';
+  (laneBoxes || []).forEach((b, i) => {
+    lanesSvg += `<g class="glane" style="cursor:pointer" onclick="focusLane(${i})">
+      <title>${esc(b.label)} — click to zoom into this goal</title>
+      <rect x="${b.x0}" y="${b.y - 30}" width="${b.x1 - b.x0}" height="${b.h + 30}" rx="12"
+        fill="${brand}" fill-opacity=".05" stroke="${dim}" stroke-opacity=".55"
+        stroke-dasharray="7 5"/>
+      <rect x="${b.x0}" y="${b.y - 30}" width="${Math.min(560, b.x1 - b.x0)}" height="21" rx="9"
+        fill="${brand}" fill-opacity=".13"/>
+      <text x="${b.x0 + 12}" y="${b.y - 15}" fill="${brand}" font-size="11.5" font-weight="600"
+        letter-spacing=".05em">${esc(b.label)}</text></g>`;
   });
 
   let nodesSvg = '';
@@ -2242,7 +2281,7 @@ function graphHtml(g) {
       · drag the background or a node · scroll to zoom · double-click to fit${active ? '' : ' · nothing is running'}</div>
     <div id="graphwrap" class="gwrap">
       <svg id="gsvg" width="100%" height="100%">
-        <g id="gstage">${edgesSvg}${nodesSvg}</g>
+        <g id="gstage">${lanesSvg}${edgesSvg}${nodesSvg}</g>
       </svg>
       <div class="gzoom"><span id="gzoomval">100%</span></div>
     </div>
@@ -2254,6 +2293,17 @@ function gnodePath(a, b) {
   // stop short of the target so the arrowhead is not hidden under the node card
   const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x - 12, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
   return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+}
+
+function focusLane(i) {
+  const b = (S.graphLanes || [])[i];
+  const wrap = $('#graphwrap'); if (!b || !wrap) return;
+  const v = graphView();
+  const w = b.x1 - b.x0 + 60, h = b.h + 60;
+  v.k = Math.max(.28, Math.min(1.05, Math.min(wrap.clientWidth / w, wrap.clientHeight / h)));
+  v.x = Math.round((wrap.clientWidth - w * v.k) / 2 - (b.x0 - 30) * v.k);
+  v.y = Math.round((wrap.clientHeight - h * v.k) / 2 - (b.y - 30) * v.k);
+  graphApply();
 }
 
 function graphView() {
@@ -2587,6 +2637,20 @@ async function copyFromTask(id) {
   if (d.mode) $('#nMode').value = d.mode;
   draftSave();
   toast('Copied goal and ' + entries.length + ' scope entries from #' + d.id);
+}
+
+async function addGoal() {
+  const v = await modal({title: 'Add a goal', ok: 'Add goal',
+    message: 'One measurable outcome. It appears on the graph immediately and the planner ' +
+             'will judge it on evidence like any other goal.',
+    fields: [{id: 'text', label: 'Goal', type: 'textarea',
+              placeholder: 'Prove the exhibitor API returns another tenant\'s records without a session'}]});
+  if (!v || !v.text) return;
+  const j = await api('/api/goal', {task: S.task, text: v.text});
+  if (j.error) { toast(j.error, 'err'); return; }
+  toast('Goal added — it is on the graph now');
+  await refresh(true);
+  if (S.tab === 'graph') loadGraph();
 }
 
 function cancelNew() { if (S.tasks.length) selectTask(S.tasks[0].id); else goGlobal('settings'); }

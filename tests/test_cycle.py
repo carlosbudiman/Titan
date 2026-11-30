@@ -687,6 +687,19 @@ class CycleTest(unittest.TestCase):
         self.assertIn("denied", t_http_request(ctx, url=f"{base}/private"))
         srv.shutdown()
 
+    def test_operator_can_add_a_goal(self):
+        tid = self.eng.new_task("add goal", scope=[{"kind": "domain", "value": "acme.io"}])
+        before = len(self.eng.store.goals(tid))
+        nid = self.eng.store.add_node(tid, "goal", {"text": "Prove the admin API returns other tenants"},
+                                      origin="operator")
+        goals = self.eng.store.goals(tid)
+        self.assertEqual(len(goals), before + 1)
+        self.assertIn(nid, [g["id"] for g in goals])
+        graph = self.eng.store.graph_data(tid)
+        node = [n for n in graph["nodes"] if n["id"] == nid][0]
+        self.assertEqual(node["kind"], "goal")
+        self.assertIn("other tenants", node["label"])
+
     def test_wildcards_and_plain_language_expand(self):
         tid = self.eng.new_task("wildcards", scope=[])
         s = self.eng.store
