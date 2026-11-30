@@ -186,6 +186,17 @@ class Registry:
             _obj({"text": S}, ["text"]), t_add_hint)
 
         # ---- traffic + skills + operator
+        add("login",
+            "Authenticate with a stored engagement credential (role such as 'admin' or "
+            "'user'). Posts the login form, keeps the session, and returns the cookie file. "
+            "The password is never shown to you and must never be requested.",
+            _obj({"role": S, "login_url": S, "username": S, "password": S,
+                  "extra": {"type": "object"}}, []), t_login)
+        add("http_request",
+            "Send an HTTP request as a stored role (cookie jar from login). Use it for every "
+            "authenticated surface instead of curl, so traffic and sessions stay consistent.",
+            _obj({"url": S, "role": S, "method": S, "data": S, "headers": {"type": "object"},
+                  "json_body": {"type": "object"}, "timeout": I}, ["url"]), t_http_request)
         add("shadow_scan",
             "Find third-party services (Supabase, Firebase, S3/R2/GCS, auth, payments, analytics, "
             "mail) referenced by a page, JS bundle or header dump. Records them as service "
@@ -206,11 +217,12 @@ class Registry:
         "planner": ["graph_overview", "list_facts", "list_findings", "node_detail", "list_goals",
                     "add_intent", "prove_goal", "steer_work", "kill_work", "get_worker_trace",
                     "list_assets", "insert_assets", "add_hint", "add_task_scope",
-                    "list_untested_assets", "read_skill", "bash", "webfetch", "shadow_scan"],
+                    "list_untested_assets", "read_skill", "bash", "webfetch", "shadow_scan",
+                    "login", "http_request"],
         "worker": ["bash", "webfetch", "read_file", "write_file", "edit_file", "ls", "grep",
                    "insert_assets", "list_assets", "record_fact", "report_finding",
                    "list_findings", "node_detail", "traffic_search", "traffic_get",
-                   "read_skill", "ask_operator", "shadow_scan"],
+                   "read_skill", "ask_operator", "shadow_scan", "login", "http_request"],
         "main": ["graph_overview", "list_facts", "list_findings", "node_detail", "list_assets",
                  "add_hint", "read_skill", "bash", "webfetch"],
     }
@@ -331,6 +343,187 @@ def t_webfetch(c: Ctx, url: str, method: str = "GET", headers: dict | None = Non
     tid = c.store.add_traffic(c.task_id, (method or "GET").upper(), url, status, hdrs, body or "",
                               rh, raw)
     return _trunc(f"traffic_id={tid} status={status} (paced {slept:.2f}s)\n"
+                  f"headers: {_j(rh)}\n\n{raw}")
+
+
+# ================================================================= credentialed access
+def _auth_dir(c: Ctx) -> Path:
+    d = Path(c.workdir) / ".auth"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _save_cookies(c: Ctx, role: str, jar) -> Path:
+    """Persist the session twice: JSON for our own requests, Netscape for curl -b."""
+    import http.cookiejar as cj
+    import time as _time
+
+    base = _auth_dir(c) / re.sub(r"[^a-z0-9_-]", "_", role.lower())
+    data = [{"name": k.name, "value": k.value, "domain": k.domain, "path": k.path,
+             "secure": bool(k.secure), "expires": k.expires} for k in jar]
+    (base.with_suffix(".json")).write_text(json.dumps(data, indent=1))
+    lines = ["# Netscape HTTP Cookie File", ""]
+    for k in jar:
+        expires = int(k.expires or 0) or int(_time.time()) + 86400
+        lines.append("\t".join([k.domain, "TRUE" if k.domain.startswith(".") else "FALSE",
+                                 k.path, "TRUE" if k.secure else "FALSE", str(expires),
+                                 k.name, k.value]))
+    (base.with_suffix(".cookies")).write_text("\n".join(lines) + "\n")
+    return base.with_suffix(".cookies")
+
+
+def _load_cookies(c: Ctx, role: str):
+    import http.cookiejar as cj
+
+    jar = cj.CookieJar()
+    base = _auth_dir(c) / re.sub(r"[^a-z0-9_-]", "_", role.lower())
+    p = base.with_suffix(".json")
+    if not p.exists():
+        return None
+    try:
+        for d in json.loads(p.read_text()):
+            jar.set_cookie(cj.Cookie(0, d["name"], d["value"], None, False,
+                                     d.get("domain", ""), False, False, d.get("path", "/"),
+                                     True, d.get("secure", False), d.get("expires") or None,
+                                     False, None, None, {}))
+    except Exception:
+        return None
+    return jar
+
+
+def _form_fields(html: str, base_url: str) -> tuple[str, dict, str, str]:
+    """Best-effort: (action, hidden fields, user field name, password field name)."""
+    from urllib.parse import urljoin
+
+    action, hidden, user, pwd = "", {}, "", ""
+    m = re.search(r"<form[^>]*action=[\"']([^\"']*)[\"']", html or "", re.I)
+    if m:
+        action = urljoin(base_url, m.group(1))
+    for tag in re.findall(r"<input[^>]*>", html or "", re.I):
+        name = re.search(r"name=[\"']([^\"']+)[\"']", tag, re.I)
+        typ = (re.search(r"type=[\"']([^\"']+)[\"']", tag, re.I) or [None, "text"])[1].lower()
+        if not name:
+            continue
+        n = name.group(1)
+        if typ == "password" and not pwd:
+            pwd = n
+        elif typ in ("hidden",) and "csrf" in n.lower() or typ == "hidden":
+            val = re.search(r"value=[\"']([^\"']*)[\"']", tag, re.I)
+            hidden[n] = val.group(1) if val else ""
+        elif typ in ("text", "email", "tel") and not user:
+            user = n
+    if not user:
+        user = "username"
+    if not pwd:
+        pwd = "password"
+    return (action or base_url, hidden, user, pwd)
+
+
+def t_login(c: Ctx, role: str = "user", login_url: str = "", username: str = "",
+            password: str = "", extra: dict | None = None) -> str:
+    """Log in with a stored credential; returns the session, never the secret."""
+    import http.cookiejar as cj
+    import urllib.parse as up
+
+    role = (role or "user").strip().lower()
+    cred = c.store.credential(c.task_id, role)
+    src = "stored"
+    if not cred and (login_url and username):
+        cred = {"username": username, "password": password, "login_url": login_url,
+                "fields": extra or {}}
+        src = "inline"
+    if not cred:
+        roles = ", ".join(x["role"] for x in c.store.credentials(c.task_id)) or "none"
+        return f"ERROR: no credential '{role}'. Stored roles: {roles}. Ask the operator to add access."
+    url = cred.get("login_url") or ""
+    if not url:
+        return f"ERROR: credential '{role}' has no login URL."
+    host = re.sub(r"^https?://", "", url).split("/")[0]
+    if c.guard is not None and not c.guard.scope.allows_host(host.split(":")[0]):
+        return (f"ERROR: {host} is outside the authorized scope; the login was not sent. "
+                "Ask the operator to add it (Scope tab).")
+    if not cred.get("password"):
+        return f"ERROR: credential '{role}' has no password stored."
+
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj.CookieJar()))
+    jar = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPCookieProcessor)][0].cookiejar
+    try:
+        with opener.open(urllib.request.Request(url, headers={"User-Agent": c.settings.user_agent}),
+                         timeout=30) as r:
+            html = r.read(200000).decode("utf-8", "replace")
+            status = r.status
+    except Exception as e:
+        return f"ERROR: could not load the login page: {e}"
+    action, hidden, ufield, pfield = _form_fields(html, url)
+    payload = dict(hidden)
+    payload[ufield] = cred["username"]
+    payload[pfield] = cred["password"]
+    for k, v in (cred.get("fields") or {}).items():
+        payload[str(k)] = str(v)
+    body = up.urlencode(payload).encode()
+    hdrs = {"User-Agent": c.settings.user_agent,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Referer": url}
+    try:
+        req = urllib.request.Request(action, data=body, headers=hdrs, method="POST")
+        with opener.open(req, timeout=45) as r:
+            final, fstatus = r.geturl(), r.status
+            page = r.read(4000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        final, fstatus = e.geturl(), e.code
+        page = e.read(4000).decode("utf-8", "replace")
+    except Exception as e:
+        return f"ERROR: login POST failed: {e}"
+
+    c.store.add_traffic(c.task_id, "POST", action, fstatus, hdrs, body.decode(), {}, page)
+    cookie_file = _save_cookies(c, role, jar)
+    names = sorted({k.name for k in jar})
+    still_login = bool(re.search(r"type=[\"']password[\"']", page or "", re.I))
+    ok = bool(names) and not still_login
+    seems = ("session established" if ok else
+             "no session cookie or the form came back — check the field names or credentials")
+    return (f"role={role} ({src}) status={fstatus} final={final} cookies={names or 'none'} "
+            f"— {seems}\njar: {cookie_file}\n"
+            f"use http_request(role='{role}', ...) or bash curl -b {cookie_file} ...")
+
+
+def t_http_request(c: Ctx, url: str, role: str = "", method: str = "GET", data: str = "",
+                   headers: dict | None = None, json_body: dict | None = None,
+                   timeout: int = 30) -> str:
+    """Authenticated request using a role's stored session, recorded as traffic."""
+    import urllib.parse as up
+
+    if not re.match(r"^https?://", url or ""):
+        return "ERROR: url must be http(s)"
+    host = re.sub(r"^https?://", "", url).split("/")[0]
+    if c.guard is not None and not c.guard.scope.allows_host(host.split(":")[0]):
+        return f"ERROR: {host} is outside the authorized scope."
+    jar = _load_cookies(c, role) if role else None
+    if role and jar is None:
+        return (f"ERROR: no session for role '{role}' — call login(role='{role}') first.")
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar)) if jar \
+        else urllib.request.build_opener()
+    hdrs = {"User-Agent": c.settings.user_agent, "Accept": "*/*"}
+    hdrs.update({str(k): str(v) for k, v in (headers or {}).items()})
+    body = None
+    if json_body is not None:
+        body = json.dumps(json_body).encode()
+        hdrs.setdefault("Content-Type", "application/json")
+    elif data:
+        body = (data if isinstance(data, str) else up.urlencode(data)).encode()
+    if c.pacer:
+        c.pacer.wait(host.split(":")[0])
+    req = urllib.request.Request(url, data=body, headers=hdrs, method=(method or "GET").upper())
+    try:
+        with opener.open(req, timeout=max(5, min(int(timeout or 30), 120))) as r:
+            raw, status, rh = r.read(200000).decode("utf-8", "replace"), r.status, dict(r.headers)
+    except urllib.error.HTTPError as e:
+        raw, status, rh = e.read(200000).decode("utf-8", "replace"), e.code, dict(e.headers or {})
+    except Exception as e:
+        return f"ERROR: request failed: {e}"
+    tid = c.store.add_traffic(c.task_id, (method or "GET").upper(), url, status, hdrs,
+                              body.decode() if body else "", rh, raw)
+    return _trunc(f"traffic_id={tid} status={status} role={role or '-'}\n"
                   f"headers: {_j(rh)}\n\n{raw}")
 
 

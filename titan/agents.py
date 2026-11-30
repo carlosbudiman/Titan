@@ -211,6 +211,24 @@ def noise_block(settings) -> str:
                               delay=f"{1 / rps:.3f}", ms=int(1000 / rps))
 
 
+def access_block(store, task_id: int) -> str:
+    """Greybox roles the workers may log in with. Passwords are never included."""
+    try:
+        creds = store.credentials(task_id)
+    except Exception:
+        return ""
+    if not creds:
+        return ""
+    lines = ["ACCESS (greybox testing is authorized for these roles)"]
+    for c in creds:
+        lines.append(f"- role={c['role']} username={c['username']} login={c['login_url']}"
+                     + ("  [password on file]" if c.get("has_password") else "  [no password]"))
+    lines.append("Use login(role='...') to establish the session, then http_request(role='...', url=...) "
+                 "for authenticated surfaces. Never ask for or print the password; never test "
+                 "another tenant's data with it.")
+    return "\n".join(lines)
+
+
 def constraints_block(store, task_id: int) -> str:
     cs = store.constraints(task_id)
     if not cs:

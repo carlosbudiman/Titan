@@ -193,6 +193,12 @@ def serve(settings, task_id: int = 0) -> int:
                 d = store.node_detail(nid)
                 return self._json(d or {"error": f"no node {nid}"}, 200 if d else 404)
 
+            if path == "/api/credentials":
+                tid = self._tid(q)
+                if not store.get_task(tid):
+                    return self._json({"error": f"no task {tid}"}, 404)
+                return self._json({"credentials": store.credentials(tid)})
+
             if path == "/api/skills":
                 return self._json({"skills": [
                     {"name": k, "description": v.description, "path": str(v.path)}
@@ -460,6 +466,53 @@ def serve(settings, task_id: int = 0) -> int:
                 ok = engine.approve(tid, decision)
                 store.log(tid, "operator", "approval", decision)
                 return self._json({"approval": decision, "applied": bool(ok)})
+
+            if path == "/api/credentials":
+                tid = int(body.get("task") or 0)
+                if not store.get_task(tid):
+                    return self._json({"error": "unknown task"}, 400)
+                role = str(body.get("role") or "user").strip().lower()
+                username = str(body.get("username") or "").strip()
+                password = str(body.get("password") or "")
+                login_url = str(body.get("login_url") or "").strip()
+                if not (role and login_url and username):
+                    return self._json({"error": "role, username and login URL are required"}, 400)
+                if login_url and not re.match(r"^https?://", login_url):
+                    return self._json({"error": "login URL must start with http(s)://"}, 400)
+                store.add_credential(tid, role, username, password, login_url,
+                                     body.get("fields") or {}, str(body.get("notes") or ""))
+                store.log(tid, "operator", "access", f"credential '{role}' saved for {username}")
+                return self._json({"credentials": store.credentials(tid)})
+
+            if path == "/api/credentials/delete":
+                tid = int(body.get("task") or 0)
+                role = str(body.get("role") or "")
+                cid = int(body.get("id") or 0)
+                n = store.delete_credential(tid, role, cid)
+                return self._json({"deleted": n, "credentials": store.credentials(tid)})
+
+            if path == "/api/credentials/test":
+                import types as _types
+
+                from .guard import Guard
+                from .tools import Ctx, Registry, t_login
+
+                tid = int(body.get("task") or 0)
+                role = str(body.get("role") or "user")
+                if not store.get_task(tid):
+                    return self._json({"error": "unknown task"}, 400)
+                task = store.get_task(tid)
+                workdir = Path(task["workdir"] or (settings.home / "runs" / f"task-{tid}"))
+                ctx = Ctx(store=store, settings=settings, task_id=tid, agent="operator",
+                          worker="console", workdir=workdir,
+                          guard=Guard(store, settings, tid, "console", Scope(store.scope(tid))),
+                          pacer=None)
+                out = t_login(ctx, role=role)
+                ok = "session established" in out
+                store.log(tid, "operator", "access",
+                          f"login test '{role}': {'ok' if ok else 'failed'}")
+                return self._json({"ok": ok, "result": out})
+
 
             if path == "/api/scope/add":
                 tid = int(body.get("task") or 0)

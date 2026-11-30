@@ -411,7 +411,7 @@ let S = {tasks: [], task: 0, data: null, tab: 'overview', view: 'task',
          lastResult: {}, scopeInfo: null, commands: null, artifacts: null, artPath: '', artText: '',
          artMode: 'files', dockOpen: false, actAll: null};
 let SEEN = null;
-const TABS = [['overview','Overview'],['scope','Scope'],['commands','Commands'],
+const TABS = [['overview','Overview'],['scope','Scope'],['access','Access'],['commands','Commands'],
               ['enumeration','Enumeration'],['findings','Findings'],['artifacts','Artifacts'],
               ['activity','Activity'],['graph','Graph']];
 
@@ -1072,6 +1072,7 @@ function render() {
   if (S.tab === 'findings') pane.innerHTML = tabFindings(d);
   if (S.tab === 'enumeration') pane.innerHTML = tabEnumeration(d);
   if (S.tab === 'artifacts') { pane.innerHTML = tabArtifacts(d); loadArtifacts(); }
+  if (S.tab === 'access') pane.innerHTML = tabAccess(d);
   if (S.tab === 'activity') pane.innerHTML = tabActivity(d);
   if (S.tab === 'graph') { pane.innerHTML = '<div class="skel" style="height:8rem"></div>'; loadGraph(); }
   if (sc) sc.scrollTop = keepMain;
@@ -1092,8 +1093,95 @@ function setTab(t) {
   render();
   if (sc) sc.scrollTop = st;
   if (t === 'scope' && S.task) { loadScope().then(() => syncScopeQuiet()); }
+  if (t === 'access' && S.task) loadCredentials();
   if (t === 'commands' && S.task) loadCommands();
   if (t === 'artifacts' && S.task) loadArtifacts();
+}
+
+function tabAccess(d) {
+  const creds = S.creds || [];
+  const row = c => `<tr>
+    <td><b>${esc(c.role)}</b></td>
+    <td class="mono">${esc(c.username)}</td>
+    <td class="mono" style="max-width:22rem;overflow:hidden;text-overflow:ellipsis">${esc(c.login_url)}</td>
+    <td class="mono">${c.has_password ? '•••• stored' : '<span class="muted">none</span>'}</td>
+    <td class="num"><span class="hint">${esc((c.notes || '').slice(0, 40))}</span></td>
+    <td class="num">
+      <button class="btn btn-xs btn-primary" onclick="testCred('${esc(c.role)}')">Test</button>
+      <button class="btn btn-xs btn-ghost" onclick="delCred('${esc(c.role)}')">×</button>
+    </td></tr>`;
+  return `
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin:0 0 .2rem;font-size:var(--fs-15)">Credentialed access</h3>
+      <div class="hint" style="margin-bottom:.5rem">Greybox testing: a role, a login page and a
+        password. The password is sealed on disk, never enters the transcript, and the workers
+        only receive a session — <code>login(role)</code> then <code>http_request(role)</code>.
+        The login host must be in scope.</div>
+      ${creds.length ? `<table>
+        <tr><th style="white-space:nowrap">Role</th><th>Username</th><th>Login URL</th>
+            <th style="white-space:nowrap">Secret</th><th></th><th></th></tr>
+        ${creds.map(row).join('')}</table>`
+        : '<div class="muted" style="padding:.5rem 0">No credentials yet — add one on the right.</div>'}
+      <div id="credResult" class="hint" style="margin-top:.5rem;white-space:pre-wrap"></div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 .4rem;font-size:var(--fs-15)">Add a login</h3>
+      <label class="f"><span>Role (what it authenticates as)</span>
+        <input id="crRole" placeholder="admin, user, support"></label>
+      <label class="f"><span>Username / email</span>
+        <input id="crUser" placeholder="admin@example.com" autocomplete="off"></label>
+      <label class="f"><span>Password</span>
+        <input id="crPass" type="password" autocomplete="new-password" placeholder="••••••••"></label>
+      <label class="f"><span>Login page</span>
+        <input id="crUrl" placeholder="https://app.example.com/login"></label>
+      <label class="f"><span>Notes (optional)</span>
+        <input id="crNotes" placeholder="tenant admin, MFA disabled in staging"></label>
+      <div class="row" style="margin-top:.5rem">
+        <button class="btn btn-primary btn-sm" onclick="saveCred()">Save credential</button>
+        <span class="hint">stored sealed · never sent to the model</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function loadCredentials() {
+  if (!S.task) return;
+  const j = await api('/api/credentials?task=' + S.task);
+  S.creds = j.credentials || [];
+  if (S.tab === 'access' && $('#pane')) { $('#pane').innerHTML = tabAccess(S.state || {task: {id: S.task}}); }
+}
+
+async function saveCred() {
+  const role = ($('#crRole').value || '').trim().toLowerCase();
+  const username = ($('#crUser').value || '').trim();
+  const password = $('#crPass').value || '';
+  const login_url = ($('#crUrl').value || '').trim();
+  if (!role || !username || !login_url) { toast('role, username and login page are required', 'err'); return; }
+  const j = await api('/api/credentials', {task: S.task, role, username, password, login_url,
+                                           notes: $('#crNotes').value});
+  if (j.error) { toast(j.error, 'err'); return; }
+  $('#crPass').value = '';
+  S.creds = j.credentials || [];
+  toast('Credential saved for ' + role);
+  $('#pane').innerHTML = tabAccess(S.state || {task: {id: S.task}});
+}
+
+async function testCred(role) {
+  const box = $('#credResult');
+  if (box) box.textContent = 'logging in as ' + role + '…';
+  const j = await api('/api/credentials/test', {task: S.task, role});
+  if (j.error) { if (box) box.textContent = j.error; toast(j.error, 'err'); return; }
+  if (box) box.textContent = j.result || '';
+  toast(j.ok ? 'Login works — session established' : 'Login did not establish a session',
+        j.ok ? 'ok' : 'err');
+}
+
+async function delCred(role) {
+  const j = await api('/api/credentials/delete', {task: S.task, role});
+  S.creds = j.credentials || [];
+  $('#pane').innerHTML = tabAccess(S.state || {task: {id: S.task}});
+  toast('Removed ' + role);
 }
 
 /* ---------- overview ---------- */

@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 
 from .artifacts import Artifacts
-from .agents import (GOALS_PROMPT, PLANNER_PROMPT, TRAFFIC_BLOCK, WORKER_PROMPT,
+from .agents import (access_block, GOALS_PROMPT, PLANNER_PROMPT, TRAFFIC_BLOCK, WORKER_PROMPT,
                      constraints_block, noise_block, parse_json_block, render, run_loop)
 from .guard import Guard, Pacer, Scope
 from .config import load_api_key
@@ -230,6 +230,7 @@ class Engine:
 
         system = (render(PLANNER_PROMPT, goal=task["goal"],
                          constraints=constraints_block(self.store, task_id))
+                  + "\n\n" + access_block(self.store, task_id)
                   + "\n\n" + self.skills.index() + noise_block(self.settings)
                   + "\n\nIntermediate files go in " + str(ctx.workdir) + ". Never /tmp.")
         if ov["frontier_open"] == 0 and not ov["running_intents"]:
@@ -330,6 +331,7 @@ class Engine:
                                                  "status_code", "page_title", "technologies")})
         system = (render(WORKER_PROMPT, intent=summary) + TRAFFIC_BLOCK
                   + "\n\nOPERATOR CONSTRAINTS\n" + constraints_block(self.store, task_id)
+                  + "\n\n" + access_block(self.store, task_id)
                   + "\n\n" + noise_block(self.settings)
                   + "\n\nASSETS ANCHORED TO THIS INTENT\n" + json.dumps(assets, ensure_ascii=False)
                   + "\n\nSkills index:\n" + self.skills.index()

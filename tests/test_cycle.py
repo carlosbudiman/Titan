@@ -581,6 +581,68 @@ class CycleTest(unittest.TestCase):
         s.add_scope(tid, "domain", "cloudflare-dns.com", "approved:bash from w1")
         self.assertNotIn("cloudflare-dns.com", {e["value"] for e in s.scope(tid)})
 
+    def test_credential_login_and_authenticated_request(self):
+        import http.server
+        import threading
+
+        from titan.guard import Guard, Scope
+        from titan.tools import Ctx, t_http_request, t_login
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _ok(self, body, extra=None):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                for k, v in (extra or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def do_GET(self):
+                if self.path.startswith("/private"):
+                    if "sid=ok" in (self.headers.get("Cookie") or ""):
+                        return self._ok("SECRET ADMIN PANEL")
+                    return self._ok("denied")
+                return self._ok('<form action="/login" method="post">'
+                                '<input name="csrf" type="hidden" value="t1">'
+                                '<input name="email" type="text">'
+                                '<input name="pass" type="password">'
+                                '<button>go</button></form>')
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n).decode()
+                if "email=admin%40acme.io" in body and "pass=s3cret" in body:
+                    return self._ok("welcome", {"Set-Cookie": "sid=ok; Path=/"})
+                return self._ok("bad login")
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+
+        tid = self.eng.new_task("greybox", scope=[{"kind": "url", "value": f"{base}/"}])
+        store = self.eng.store
+        store.add_credential(tid, "admin", "admin@acme.io", "s3cret", f"{base}/login")
+        listed = store.credentials(tid)
+        self.assertTrue(listed and listed[0]["has_password"])
+        self.assertNotIn("s3cret", str(listed))
+
+        wd = self.eng.run_workdir(tid)
+        ctx = Ctx(store=store, settings=self.eng.settings, task_id=tid, agent="worker",
+                  worker="w1", workdir=wd,
+                  guard=Guard(store, self.eng.settings, tid, "w1", Scope(store.scope(tid))),
+                  pacer=None)
+        out = t_login(ctx, role="admin")
+        self.assertIn("session established", out)
+        self.assertNotIn("s3cret", out)
+        page = t_http_request(ctx, url=f"{base}/private", role="admin")
+        self.assertIn("SECRET ADMIN PANEL", page)
+        anon = t_http_request(ctx, url=f"{base}/private")
+        self.assertIn("denied", anon)
+        srv.shutdown()
+
     def test_wildcards_and_plain_language_expand(self):
         tid = self.eng.new_task("wildcards", scope=[])
         s = self.eng.store

@@ -203,6 +203,19 @@ CREATE TABLE IF NOT EXISTS findings (
 );
 CREATE INDEX IF NOT EXISTS idx_findings_task ON findings(task_id, status);
 
+CREATE TABLE IF NOT EXISTS credentials (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id     INTEGER NOT NULL,
+    role        TEXT NOT NULL,
+    username    TEXT DEFAULT '',
+    secret      TEXT DEFAULT '',
+    login_url   TEXT DEFAULT '',
+    fields      TEXT DEFAULT '{}',
+    notes       TEXT DEFAULT '',
+    created_at  TEXT NOT NULL,
+    UNIQUE(task_id, role)
+);
+
 CREATE TABLE IF NOT EXISTS traffic (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id        INTEGER NOT NULL,
@@ -1275,6 +1288,58 @@ class Store:
         return {"assets": t, "tested": d, "pct": round(100.0 * d / t, 1) if t else 0.0}
 
     # ---------------------------------------------------------------- traffic
+    # ------------------------------------------------------------ credentials
+    def add_credential(self, task_id: int, role: str, username: str, password: str,
+                       login_url: str = "", fields: dict | None = None,
+                       notes: str = "") -> int:
+        from . import secrets as _secrets
+
+        role = (role or "user").strip().lower()[:40] or "user"
+        home = Path(self.path).parent
+        self.x("DELETE FROM credentials WHERE task_id=? AND role=?", (task_id, role))
+        return self.x("INSERT INTO credentials(task_id,role,username,secret,login_url,fields,"
+                      "notes,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                      (task_id, role, (username or "").strip(),
+                       _secrets.seal(home, password or "") if password else "",
+                       (login_url or "").strip(), json.dumps(fields or {}),
+                       (notes or "")[:500], now()))
+
+    def credentials(self, task_id: int) -> list[dict]:
+        """Masked view for the API and the prompt: never includes the password."""
+        out = []
+        for r in self.q("SELECT id,task_id,role,username,login_url,notes,created_at,fields,secret"
+                        " FROM credentials WHERE task_id=? ORDER BY role", (task_id,)):
+            d = dict(r)
+            d["has_password"] = bool(d.pop("secret", ""))
+            try:
+                d["fields"] = json.loads(d.get("fields") or "{}")
+            except Exception:
+                d["fields"] = {}
+            d["hint"] = "••••" if d["has_password"] else "(no password)"
+            out.append(d)
+        return out
+
+    def credential(self, task_id: int, role: str) -> dict | None:
+        """Unsealed material — internal use only, never serialised to the console."""
+        from . import secrets as _secrets
+
+        r = self.one("SELECT * FROM credentials WHERE task_id=? AND role=?",
+                     (task_id, (role or "").strip().lower()))
+        if not r:
+            return None
+        d = dict(r)
+        d["password"] = _secrets.unseal(Path(self.path).parent, d.get("secret") or "")
+        try:
+            d["fields"] = json.loads(d.get("fields") or "{}")
+        except Exception:
+            d["fields"] = {}
+        return d
+
+    def delete_credential(self, task_id: int, role: str = "", cid: int = 0) -> int:
+        if cid:
+            return self.x("DELETE FROM credentials WHERE id=? AND task_id=?", (cid, task_id))
+        return self.x("DELETE FROM credentials WHERE task_id=? AND role=?", (task_id, role))
+
     def add_traffic(self, task_id: int, method: str, url: str, status: int,
                     req_headers: dict, req_body: str, resp_headers: dict, resp_body: str) -> int:
         return self.x("INSERT INTO traffic(task_id,method,url,status,req_headers,req_body,resp_headers,"
