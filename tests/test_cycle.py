@@ -576,6 +576,33 @@ class CycleTest(unittest.TestCase):
         s.add_scope(tid, "domain", "cloudflare-dns.com", "approved:bash from w1")
         self.assertNotIn("cloudflare-dns.com", {e["value"] for e in s.scope(tid)})
 
+    def test_shadow_it_scan_records_assets(self):
+        import json as _json
+        import types
+
+        from titan.skills import SkillIndex
+        from titan.tools import Registry
+
+        self.assertIn("shadow-it-discovery", SkillIndex("skills").skills)
+
+        tid = self.eng.new_task("shadow", scope=[{"kind": "domain", "value": "cekat.ai"}])
+        reg = Registry(SkillIndex("skills"))
+        ctx = types.SimpleNamespace(store=self.eng.store, task_id=tid)
+        js = ("<script>createClient('https://abcdefghijklmnopqrst.supabase.co', "
+              "'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.abc123def456');"
+              "firebase.initializeApp({databaseURL:'https://cekat-prod.firebaseio.com'});"
+              "</script>")
+        out = _json.loads(reg.call("shadow_scan", {"text": js}, ctx)[0])
+        providers = {f["provider"] for f in out["found"]}
+        self.assertIn("supabase", providers)
+        self.assertIn("firebase-rtdb", providers)
+        self.assertIn("supabase-anon-key", [s["kind"] for s in out["secrets"]])
+        self.assertTrue(out["recorded"])
+        assets = self.eng.store.assets(tid, limit=50)
+        self.assertTrue(any(a["type"] == "service" for a in assets))
+        facts = self.eng.store.list_facts(tid, 10)
+        self.assertTrue(any("Shadow IT" in f["summary"] for f in facts))
+
     def test_discovered_subdomains_reach_scope(self):
         tid = self.eng.new_task("discover", scope=[{"kind": "domain", "value": "cekat.ai"}])
         s = self.eng.store

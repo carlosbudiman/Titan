@@ -186,6 +186,11 @@ class Registry:
             _obj({"text": S}, ["text"]), t_add_hint)
 
         # ---- traffic + skills + operator
+        add("shadow_scan",
+            "Find third-party services (Supabase, Firebase, S3/R2/GCS, auth, payments, analytics, "
+            "mail) referenced by a page, JS bundle or header dump. Records them as service "
+            "assets plus an observation unless record=false.",
+            _obj({"url": S, "text": S, "record": {"type": "boolean"}}, []), t_shadow_scan)
         add("traffic_search", "Search recorded HTTP traffic of this task by host substring.",
             _obj({"host": S, "limit": I}), t_traffic_search)
         add("traffic_get", "Read one recorded request/response by id.",
@@ -201,11 +206,11 @@ class Registry:
         "planner": ["graph_overview", "list_facts", "list_findings", "node_detail", "list_goals",
                     "add_intent", "prove_goal", "steer_work", "kill_work", "get_worker_trace",
                     "list_assets", "insert_assets", "add_hint", "add_task_scope",
-                    "list_untested_assets", "read_skill", "bash", "webfetch"],
+                    "list_untested_assets", "read_skill", "bash", "webfetch", "shadow_scan"],
         "worker": ["bash", "webfetch", "read_file", "write_file", "edit_file", "ls", "grep",
                    "insert_assets", "list_assets", "record_fact", "report_finding",
                    "list_findings", "node_detail", "traffic_search", "traffic_get",
-                   "read_skill", "ask_operator"],
+                   "read_skill", "ask_operator", "shadow_scan"],
         "main": ["graph_overview", "list_facts", "list_findings", "node_detail", "list_assets",
                  "add_hint", "read_skill", "bash", "webfetch"],
     }
@@ -561,6 +566,47 @@ def t_worker_trace(c: Ctx, intent_id: int, limit: int = 40) -> str:
 def t_add_hint(c: Ctx, text: str) -> str:
     nid = c.store.add_node(c.task_id, "hint", {"text": text}, origin=c.agent)
     return f"hint queued: {nid}"
+
+
+def t_shadow_scan(c: Ctx, url: str = "", text: str = "", record: bool = True) -> str:
+    """Classify third-party services referenced by a page; optionally record them."""
+    from .shadow import scan_secrets, scan_text, summarise
+
+    body = text or ""
+    source = "text"
+    if not body and url:
+        rows = c.store.traffic_list(c.task_id, url, 5)
+        if rows:
+            full = c.store.traffic(int(rows[0]["id"])) or {}
+            body = "\n".join(str(x) for x in (
+                full.get("resp_body") or "", full.get("resp_headers") or "",
+                full.get("req_headers") or "") if x)
+            source = f"recorded response for {full.get('url')}"
+    if not body.strip():
+        return ("ERROR: nothing to scan. Fetch the URL first (webfetch records the response) "
+                "or pass the page/JS text explicitly.")
+
+    found = scan_text(body)
+    secrets = scan_secrets(body)
+    recorded = []
+    if record and found:
+        for f in found[:20]:
+            host = f["host"]
+            aid = c.store.add_asset(c.task_id, {
+                "type": "service", "url": f"https://{host}", "domain": host,
+                "service_type": f["provider"], "service_name": f["provider"],
+                "technologies": [f["provider"]],
+                "extra": {"shadow_it": True, "provider": f["provider"], "tenant": f["tenant"]},
+            })
+            recorded.append({"asset_id": aid, "provider": f["provider"], "host": host})
+        if recorded:
+            c.store.add_fact(c.task_id,
+                             "Shadow IT: " + ", ".join(sorted({r["provider"] for r in recorded}))
+                             + f" referenced by {url or 'the page'}",
+                             detail=summarise(found, secrets), source="shadow_scan",
+                             confidence="observed", evidence=body[:2000])
+    return _trunc(_j({"source": source, "found": found, "secrets": secrets,
+                      "recorded": recorded, "summary": summarise(found, secrets)}), 12000)
 
 
 def t_traffic_search(c: Ctx, host: str = "", limit: int = 10) -> str:

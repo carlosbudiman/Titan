@@ -141,7 +141,7 @@ titan init
 ```
 
 `titan init` is idempotent: it creates `~/.titan/titan.db`, the `runs/` tree and
-indexes `skills/` (11 skills). No network, no service, no root.
+indexes `skills/` (12 skills). No network, no service, no root.
 
 Optional editable install, only if something else needs `import titan`:
 
@@ -306,7 +306,7 @@ the chat follow one system in both themes.
 | **Graph** | both graphs as SVG; running intents pulse and their edges animate, so progress is visible while the run is live |
 
 Global views live in the header menu: **Settings** (model, key, pacing, test
-connection) and **Skills** (all 11 with full `SKILL.md`).
+connection) and **Skills** (all 12 with full `SKILL.md`).
 
 `Report` opens a client-facing page — goals, scope, findings with severity and
 evidence, and what was enumerated, with internal intents, traces and reasoning left
@@ -427,7 +427,7 @@ for a worker. Artifacts stay there, never in `/tmp`.
 
 ## Skills
 
-`skills/` is ARTEX's skill folder **copied unchanged** (11 skills):
+`skills/` is ARTEX's skill folder **copied unchanged** (11 skills), plus one added here:
 `api-recon`, `api-security`, `bbot-recon`, `codeaudit`, `edr-bypass-re`,
 `patch-diff`, `php2shell`, `playwright-cli`, `rea`, `scopesentry`,
 `third-party-code-review`.

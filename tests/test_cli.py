@@ -137,7 +137,7 @@ class CliTest(unittest.TestCase):
         ]
 
         out = self.titan("init")
-        self.assertIn("11 loaded", out)
+        self.assertRegex(out, r"\(\d+ loaded\)")
 
         out = self.titan("new", f"Assess {t}", "--title", "cli", "--scope", f"url={t}")
         self.assertIn("task #1 created", out)
