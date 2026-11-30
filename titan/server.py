@@ -486,8 +486,11 @@ def serve(settings, task_id: int = 0) -> int:
                 if not store.get_task(tid):
                     return self._json({"error": f"no task {tid}"}, 404)
                 res = store.sync_scope_from_assets(tid)
+                pol = store.scope_policy(tid)
+                if pol["auto_any"]:
+                    res["adopted"] = store.approve_all_candidates(tid)
                 store.log(tid, "operator", "scope", f"sync: +{res['added']} targets, "
-                          f"{res['queued']} queued")
+                          f"{res['queued']} queued, {res.get('adopted', 0)} adopted")
                 return self._json(res)
 
             if path == "/api/scope/decide":
@@ -512,7 +515,11 @@ def serve(settings, task_id: int = 0) -> int:
                                              auto_commands=body.get("auto_commands"),
                                              add_rule=(str(body.get("add_rule") or "").strip() or None),
                                              clear_rules=bool(body.get("clear_rules")))
-                return self._json({"policy": pol})
+                adopted = 0
+                if pol["auto_any"] or pol["auto_subdomains"]:
+                    adopted += store.approve_all_candidates(tid)
+                    adopted += store.sync_scope_from_assets(tid)["added"]
+                return self._json({"policy": pol, "adopted": adopted})
 
             if path == "/api/chat":
                 tid = int(body.get("task") or 0)

@@ -122,7 +122,10 @@ button.ghost:not(.btn):hover{color:var(--fg);background:var(--surface-2)}
 button.danger:not(.btn){color:var(--bad)}
 button:not(.btn):disabled{opacity:.45;cursor:not-allowed}
 button.sm:not(.btn){padding:.15rem .45rem;font-size:var(--fs-12)}
-input:not(.input):not(.textarea):not(.select),textarea:not(.textarea),select:not(.select){background:var(--surface);color:var(--fg);border:1px solid var(--line);
+input[type=checkbox],input[type=radio]{width:auto;flex:0 0 auto}
+.checkbox{width:1rem;height:1rem;flex:0 0 auto}
+input:not(.input):not(.textarea):not(.select):not([type=checkbox]):not([type=radio]),
+textarea:not(.textarea),select:not(.select){background:var(--surface);color:var(--fg);border:1px solid var(--line);
   border-radius:var(--r);padding:.34rem .55rem;font:inherit;font-size:var(--fs-13);width:100%}
 input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid var(--brand);
   outline-offset:-1px}
@@ -1088,7 +1091,7 @@ function setTab(t) {
   const sc = $('#main'); const st = sc ? sc.scrollTop : 0;
   render();
   if (sc) sc.scrollTop = st;
-  if (t === 'scope' && S.task) loadScope();
+  if (t === 'scope' && S.task) { loadScope().then(() => syncScopeQuiet()); }
   if (t === 'commands' && S.task) loadCommands();
   if (t === 'artifacts' && S.task) loadArtifacts();
 }
@@ -1305,104 +1308,129 @@ function scopeCovers(entries, host) {
   });
 }
 
+function scopeHost(e) {
+  const v = String(e.value || '');
+  if (e.kind === 'url') {
+    try { return new URL(v.includes('://') ? v : 'http://' + v).host; } catch (err) { return v; }
+  }
+  return v.replace(/^\[|\]$/g, '');
+}
+
 function tabScope(d, info) {
-  if (info && info.task && info.task !== d.task.id) info = null;   // never show another task's policy
+  if (info && info.task && info.task !== d.task.id) info = null;
   info = info || S.scopeInfo || {entries: (d.scope || {}).entries || [],
     candidates: (d.scope || {}).pending || [], policy: (d.scope || {}).policy || {},
-    resolved: {}, matches: {}};
+    resolved: {}};
   const entries = info.entries || [];
-  const pending = (info.candidates || []).filter(c => c.state === 'pending');
-  const decided = (info.candidates || []).filter(c => c.state !== 'pending').slice(0, 8);
   const policy = info.policy || {};
-  const kindLabel = {domain: 'domain + subdomains', subdomain: 'exact host', ip: 'address',
-    cidr: 'range', url: 'url', keyword: 'keyword', exclude: 'exclude'};
-  const row = e => {
-    const res = (info.resolved || {})[e.value];
-    return `<tr>
-      <td><span class="chip">${esc(kindLabel[e.kind] || e.kind)}</span></td>
-      <td class="mono">${esc(e.value)}</td>
-      <td class="hint">${res && res.length ? esc(res.join(', ')) : '—'}</td>
-      <td class="muted">${String(e.reason || '').startsWith('auto:') || String(e.reason || '').startsWith('approved:')
-        ? `<span class="chip" title="${esc(e.reason || '')}">auto</span>` : esc(e.reason || '')}</td>
-      <td class="num"><button class="sm ghost" title="Remove"
-        onclick="removeScope('${esc(e.kind)}','${esc(e.value).replace(/'/g, '&#39;')}')">×</button></td></tr>`;
-  };
+  const pending = (info.candidates || []).filter(c => c.state === 'pending');
+  const decided = (info.candidates || []).filter(c => c.state !== 'pending').slice(0, 6);
+
+  const hostOf = e => scopeHost(e);
+  const isAddr = e => e.kind === 'ip' || e.kind === 'cidr' ||
+    /^[0-9a-f:.]+(\/\d+)?$/i.test(hostOf(e));
   const approved = entries.filter(e => e.kind !== 'exclude');
   const excludes = entries.filter(e => e.kind === 'exclude');
+  const domains = approved.filter(e => !isAddr(e));
+  const addrs = approved.filter(isAddr);
+  const origin = e => (String(e.reason || '').startsWith('auto:') ||
+                       String(e.reason || '').startsWith('approved:')) ? 'auto' : 'operator';
+
+  const list = (rows, emptyText) => rows.length ? `<table>
+      <tr><th>In scope</th><th class="num">Source</th><th></th></tr>
+      ${rows.map(e => `<tr>
+        <td class="mono">${esc(hostOf(e))}</td>
+        <td class="num"><span class="chip" title="${esc(e.reason || '')}">${origin(e)}</span></td>
+        <td class="num"><button class="btn btn-ghost btn-xs" title="Remove from scope"
+          onclick="removeScope('${esc(e.kind)}','${esc(e.value).replace(/'/g, '&#39;')}')">×</button></td>
+      </tr>`).join('')}</table>` : `<div class="muted" style="padding:.6rem 0">${emptyText}</div>`;
+
   return `
   <div class="grid2">
     <div class="card">
       <div class="row" style="justify-content:space-between;margin-bottom:.4rem">
-        <h3 style="margin:0;font-size:var(--fs-15)">Approved targets</h3>
-        <span class="row" style="gap:.3rem">
-          <button class="btn btn-xs btn-ghost" onclick="syncScope()"
-            title="Promote discovered subdomains of approved domains into scope">Sync discovered</button>
-          <span class="chip">${approved.length}</span></span></div>
-      <table><tr><th>Matches</th><th>Value</th><th>Resolves to</th><th>Source</th><th></th></tr>
-        ${approved.map(row).join('') || '<tr><td colspan="5" class="muted">No scope — every target is refused.</td></tr>'}
-      </table>
-      <div class="row" style="margin-top:.6rem">
-        <select id="scopeKind" style="width:11rem">
+        <h3 style="margin:0;font-size:var(--fs-15)">Target scope</h3>
+        <span class="row" style="gap:.35rem">
+          ${(policy.auto_any || policy.auto_subdomains)
+            ? '<span class="chip" style="color:var(--ok);border-color:var(--ok)">auto-add on</span>'
+            : '<span class="chip" style="color:var(--warn);border-color:var(--warn)">auto-add off</span>'}
+          <button class="btn btn-xs btn-ghost" onclick="syncScope()">Sync discovered</button>
+        </span>
+      </div>
+      <div class="hint" style="margin-bottom:.35rem">hosts and networks the engagement may touch —
+        the guard refuses everything else.</div>
+      <div style="font-size:var(--fs-11);text-transform:uppercase;letter-spacing:.05em;color:var(--dim);
+        margin:.3rem 0">Domains · ${domains.length}</div>
+      ${list(domains, 'No domains in scope.')}
+      <div style="font-size:var(--fs-11);text-transform:uppercase;letter-spacing:.05em;color:var(--dim);
+        margin:.7rem 0 .3rem">Addresses · ${addrs.length}</div>
+      ${list(addrs, 'No addresses in scope.')}
+      <div class="row" style="margin-top:.7rem">
+        <select id="scopeKind" class="select select-bordered select-sm" style="width:11rem">
           <option value="domain">domain + subdomains</option>
           <option value="subdomain">exact host</option>
           <option value="ip">address</option>
           <option value="cidr">range (cidr)</option>
           <option value="url">url (host:port)</option>
-          <option value="keyword">keyword</option>
         </select>
-        <input id="scopeValue" placeholder="example.com, 10.0.0.0/24, https://app:8443" style="flex:1">
-        <button class="pri" onclick="addScopeEntry()">Add</button>
+        <input id="scopeValue" class="input input-sm input-bordered" style="flex:1"
+          placeholder="example.com, 10.0.0.0/24, https://app:8443">
+        <button class="btn btn-primary btn-sm" onclick="addScopeEntry()">Add</button>
       </div>
-      <div class="hint" style="margin-top:.3rem">A domain entry allows its subdomains and any
-        address those names resolve to, so scans against the IP are not refused. Pasted commands
-        are reduced to their targets — a command is never stored as scope.</div>
     </div>
 
     <div class="card">
       <div class="row" style="justify-content:space-between;margin-bottom:.4rem">
-        <h3 style="margin:0;font-size:var(--fs-15)">Discovered — pending approval</h3>
+        <h3 style="margin:0;font-size:var(--fs-15)">Auto-add discovered hosts</h3>
+        <span class="chip ${policy.auto_any ? 's-running' : ''}">${policy.auto_any ? 'on' : 'off'}</span>
+      </div>
+      <label class="row" style="gap:.4rem;margin-bottom:.35rem">
+        <input type="checkbox" class="checkbox checkbox-sm" ${policy.auto_any ? 'checked' : ''}
+          onchange="setScopePolicy({auto_any: this.checked})">
+        <span>Every host the run discovers</span></label>
+      <label class="row" style="gap:.4rem;margin-bottom:.35rem">
+        <input type="checkbox" class="checkbox checkbox-sm" ${policy.auto_subdomains ? 'checked' : ''}
+          onchange="setScopePolicy({auto_subdomains: this.checked})">
+        <span>Subdomains of an approved domain</span></label>
+      <label class="row" style="gap:.4rem">
+        <input type="checkbox" class="checkbox checkbox-sm" ${policy.auto_same_ip ? 'checked' : ''}
+          onchange="setScopePolicy({auto_same_ip: this.checked})">
+        <span>Hosts sharing an approved address</span></label>
+      <div class="hint" style="margin-top:.35rem">Applies immediately: turning it on adopts the
+        pending hosts below and anything already in enumeration.</div>
+
+      <hr>
+      <div class="row" style="justify-content:space-between;margin-bottom:.3rem">
+        <b style="font-size:var(--fs-12)">Waiting for approval</b>
         <span class="chip ${pending.length ? 's-running' : ''}">${pending.length}</span></div>
-      ${pending.length ? pending.map(c => `
-        <div style="border-top:1px solid var(--line);padding:.45rem 0">
-          <div class="row" style="align-items:flex-start">
-            <code style="flex:1">${esc(c.host)}</code>
-            <button class="pri sm" onclick="decideScope(${c.id}, true)">Approve</button>
-            <button class="sm" onclick="decideScope(${c.id}, false)">Reject</button>
-          </div>
-          <div class="hint">${esc(c.source || '')} · ${esc(timeAgo(c.created_at))}
-            ${c.evidence ? ' · ' + esc((c.evidence || '').slice(0, 140)) : ''}</div>
-        </div>`).join('') : '<div class="muted">Nothing waiting. Hosts the guard refuses appear here.</div>'}
-      ${decided.length ? `<div class="hint" style="margin-top:.5rem">recently decided:
+      ${pending.length ? pending.map(c => `<div class="row" style="align-items:center;gap:.35rem;
+          border-top:1px solid var(--line);padding:.35rem 0">
+        <code style="flex:1">${esc(c.host)}</code>
+        <button class="btn btn-primary btn-xs" onclick="decideScope(${c.id}, true)">Approve</button>
+        <button class="btn btn-ghost btn-xs" onclick="decideScope(${c.id}, false)">Reject</button>
+      </div>`).join('') : '<div class="muted">Nothing waiting — every discovered host was adopted.</div>'}
+      ${decided.length ? `<div class="hint" style="margin-top:.4rem">recent:
         ${decided.map(c => `<span class="chip">${esc(c.host)} ${esc(c.state)}</span>`).join(' ')}</div>` : ''}
 
       <hr>
-      <h3 style="margin:0 0 .4rem;font-size:var(--fs-15)">Automatic approval</h3>
-      <label class="row" style="gap:.4rem;margin-bottom:.3rem">
-        <input type="checkbox" style="width:auto" ${policy.auto_subdomains ? 'checked' : ''}
-          onchange="setScopePolicy({auto_subdomains: this.checked})">
-        <span>Subdomains of an approved domain <span class="hint">(recommended)</span></span></label>
-      <label class="row" style="gap:.4rem;margin-bottom:.3rem">
-        <input type="checkbox" style="width:auto" ${policy.auto_same_ip ? 'checked' : ''}
-          onchange="setScopePolicy({auto_same_ip: this.checked})">
-        <span>Hosts sharing an address with an approved target</span></label>
-      <label class="row" style="gap:.4rem">
-        <input type="checkbox" style="width:auto" ${policy.auto_any ? 'checked' : ''}
-          onchange="setScopePolicy({auto_any: this.checked})">
-        <span>Any host the run discovers <span class="hint">(hands-off; still logged)</span></span></label>
-      <div class="hint" style="margin-top:.3rem">Everything not covered waits for you here.
-        Auto-approvals are tagged in the audit log.</div>
-      ${(policy.auto_rules || []).length ? `<div class="hint" style="margin-top:.35rem">
-        always allowed: ${(policy.auto_rules || []).map(r => `<span class="chip">${esc(r)}</span>`).join(' ')}
-        <button class="btn btn-ghost btn-xs" onclick="clearAutoRules()">clear</button></div>` : ''}
-
-      <hr>
-      <h3 style="margin:0 0 .4rem;font-size:var(--fs-15)">Excluded</h3>
-      ${excludes.map(row).join('') || '<div class="muted">No exclusions.</div>'}
-      <div class="row" style="margin-top:.4rem">
-        <input id="excludeValue" placeholder="staging.example.com" style="flex:1">
-        <button onclick="addExclude()">Exclude</button></div>
+      <b style="font-size:var(--fs-12)">Excluded</b>
+      ${excludes.length ? `<div class="row" style="flex-wrap:wrap;gap:.3rem;margin:.3rem 0">
+        ${excludes.map(e => `<span class="chip"><code>${esc(hostOf(e))}</code>
+          <button class="btn btn-ghost btn-xs" onclick="removeScope('exclude','${esc(e.value)}')">×</button>
+        </span>`).join('')}</div>` : '<div class="muted" style="margin:.3rem 0">none</div>'}
+      <div class="row">
+        <input id="excludeValue" class="input input-sm input-bordered" style="flex:1"
+          placeholder="staging.example.com">
+        <button class="btn btn-sm" onclick="addExclude()">Exclude</button></div>
     </div>
   </div>`;
+}
+
+async function syncScopeQuiet() {
+  if (!S.task) return;
+  const j = await api('/api/scope/sync', {task: S.task});
+  if (j.error) return;
+  if ((j.added || 0) + (j.queued || 0) + (j.adopted || 0) > 0) { await refresh(true); await loadScope(); }
 }
 
 async function syncScope() {
@@ -1446,7 +1474,8 @@ async function decideScope(id, approve) {
 async function setScopePolicy(patch) {
   const j = await api('/api/scope/policy', {task: S.task, ...patch});
   if (j.error) { toast(j.error, 'err'); return; }
-  toast('Scope policy updated'); await refresh(true); await loadScope();
+  toast('Scope policy updated' + (j.adopted ? ' — adopted ' + j.adopted + ' host(s)' : ''));
+  await refresh(true); await loadScope();
 }
 
 /* ---------- command approvals ---------- */

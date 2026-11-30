@@ -509,11 +509,11 @@ class Store:
 
     @staticmethod
     def looks_like_escape(value: str, known: set[str]) -> bool:
-        """'2fcekat.ai' is '%2f' + 'cekat.ai' — an encoded slash, not a host."""
+        """'2facme.io' is '%2f' + 'acme.io' — an encoded slash, not a host."""
         v = (value or "").strip().lower()
         if len(v) < 6 or not all(c in "0123456789abcdef" for c in v[:2]):
             return False
-        return v[2:] in known          # "2f" + "cekat.ai"
+        return v[2:] in known          # "2f" + "acme.io"
 
     @classmethod
     def is_infrastructure(cls, value: str) -> bool:
@@ -653,7 +653,7 @@ class Store:
             if tok in url_hosts:
                 continue                      # already covered by the url entry
             if raw[m.start() - 1:m.start()] in ("%", "\\"):
-                continue                      # %2fcekat.ai / escaped literal, not a host
+                continue                      # %2facme.io / escaped literal, not a host
             push("domain", tok)
         if not found:
             # a single bare token is taken at face value, kind and all
@@ -734,7 +734,9 @@ class Store:
     def scope_policy(self, task_id: int) -> dict:
         r = self.one("SELECT * FROM scope_policy WHERE task_id=?", (task_id,))
         if not r:
-            return {"auto_subdomains": 1, "auto_same_ip": 0, "auto_any": 0,
+            # discovery is auto-adopted by default: the operator should not have to
+            # click through every host the run finds
+            return {"auto_subdomains": 1, "auto_same_ip": 1, "auto_any": 1,
                     "auto_commands": 0, "auto_rules": []}
         keys = r.keys()
         return {"auto_subdomains": int(r["auto_subdomains"]),
@@ -797,6 +799,18 @@ class Store:
             args.append(state)
         sql += " ORDER BY id DESC"
         return [dict(r) for r in self.q(sql, args)]
+
+    def approve_all_candidates(self, task_id: int) -> int:
+        """Adopt every pending candidate that is a real target (used when auto is on)."""
+        n = 0
+        for c in self.scope_candidates(task_id, "pending"):
+            if not (self.valid_target("domain", c["host"]) or self.valid_target("ip", c["host"])):
+                continue
+            if self.is_infrastructure(c["host"]):
+                continue
+            self.decide_scope_candidate(c["id"], True, "auto:policy")
+            n += 1
+        return n
 
     def decide_scope_candidate(self, cid: int, approve: bool, note: str = "") -> dict | None:
         row = self.one("SELECT * FROM scope_candidates WHERE id=?", (cid,))

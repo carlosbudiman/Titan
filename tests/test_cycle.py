@@ -243,6 +243,7 @@ class CycleTest(unittest.TestCase):
         eng = self.eng
         tid = eng.new_task("ip scope", scope=[{"kind": "url", "value": "http://10.10.14.7:8080/"},
                                               {"kind": "domain", "value": "192.168.1.50"}])
+        eng.store.set_scope_policy(tid, auto_any=False)
         s = Scope(eng.store.scope(tid))
         g = Guard(eng.store, eng.settings, tid, "t", s)
         for cmd in ("curl -s http://10.10.14.7:8080/", "nmap -sV -p80 10.10.14.7",
@@ -433,8 +434,9 @@ class CycleTest(unittest.TestCase):
     def test_scope_candidate_is_queued_then_approved(self):
         from titan.guard import Guard, Scope
 
-        tid = self.eng.new_task("scope flow", scope=[{"kind": "domain", "value": "example.com"}])
+        tid = self.eng.new_task("scope flow", scope=[{"kind": "domain", "value": "acme.io"}])
         store, settings = self.eng.store, self.eng.settings
+        store.set_scope_policy(tid, auto_any=False, auto_subdomains=False)
         g = Guard(store, settings, tid, "w1", Scope(store.scope(tid)))
         ok, msg = g.check("bash", {"command": "curl http://203.0.113.9/status"})
         self.assertFalse(ok)
@@ -493,6 +495,9 @@ class CycleTest(unittest.TestCase):
 
     def test_auto_any_policy_is_stored(self):
         tid = self.eng.new_task("auto any")
+        # discovery is auto-adopted by default; the operator can switch it off
+        self.assertEqual(self.eng.store.scope_policy(tid)["auto_any"], 1)
+        self.eng.store.set_scope_policy(tid, auto_any=False)
         self.assertEqual(self.eng.store.scope_policy(tid)["auto_any"], 0)
         self.eng.store.set_scope_policy(tid, auto_any=True)
         self.assertEqual(self.eng.store.scope_policy(tid)["auto_any"], 1)
@@ -556,7 +561,7 @@ class CycleTest(unittest.TestCase):
 
         # a guard refusal must not queue a code token either
         self.assertEqual(s.add_scope_candidate(tid, "json.load", "bash from w1", "cmd", "x"), 0)
-        self.assertEqual(s.add_scope_candidate(tid, "api.cekat.ai", "bash from w1", "cmd", "x") > 0, True)
+        self.assertEqual(s.add_scope_candidate(tid, "api.acme.io", "bash from w1", "cmd", "x") > 0, True)
 
     def test_infrastructure_and_escapes_are_rejected(self):
         from titan.store import Store
@@ -564,12 +569,12 @@ class CycleTest(unittest.TestCase):
         for bad in ("cloudflare-dns.com", "example.com", "crt.sh", "api.github.com",
                     "engine.io", "socket.io", "wp.dev", "b.ad"):
             self.assertTrue(Store.is_infrastructure(bad), bad)
-        for good in ("cekat.ai", "app.cekat.ai", "mail.cekat.ai"):
+        for good in ("acme.io", "app.acme.io", "mail.acme.io"):
             self.assertFalse(Store.is_infrastructure(good), good)
-        self.assertTrue(Store.looks_like_escape("2fcekat.ai", {"cekat.ai"}))
-        self.assertFalse(Store.looks_like_escape("app.cekat.ai", {"cekat.ai"}))
+        self.assertTrue(Store.looks_like_escape("2facme.io", {"acme.io"}))
+        self.assertFalse(Store.looks_like_escape("app.acme.io", {"acme.io"}))
 
-        tid = self.eng.new_task("infra", scope=[{"kind": "domain", "value": "cekat.ai"}])
+        tid = self.eng.new_task("infra", scope=[{"kind": "domain", "value": "acme.io"}])
         s = self.eng.store
         self.assertEqual(s.add_scope_candidate(tid, "cloudflare-dns.com", "bash", "cmd", ""), 0)
         self.assertEqual(s.add_scope_candidate(tid, "1.1.1.1", "bash", "cmd", ""), 0)
@@ -585,12 +590,12 @@ class CycleTest(unittest.TestCase):
 
         self.assertIn("shadow-it-discovery", SkillIndex("skills").skills)
 
-        tid = self.eng.new_task("shadow", scope=[{"kind": "domain", "value": "cekat.ai"}])
+        tid = self.eng.new_task("shadow", scope=[{"kind": "domain", "value": "acme.io"}])
         reg = Registry(SkillIndex("skills"))
         ctx = types.SimpleNamespace(store=self.eng.store, task_id=tid)
         js = ("<script>createClient('https://abcdefghijklmnopqrst.supabase.co', "
               "'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.abc123def456');"
-              "firebase.initializeApp({databaseURL:'https://cekat-prod.firebaseio.com'});"
+              "firebase.initializeApp({databaseURL:'https://acme-prod.firebaseio.com'});"
               "</script>")
         out = _json.loads(reg.call("shadow_scan", {"text": js}, ctx)[0])
         providers = {f["provider"] for f in out["found"]}
@@ -604,16 +609,16 @@ class CycleTest(unittest.TestCase):
         self.assertTrue(any("Shadow IT" in f["summary"] for f in facts))
 
     def test_discovered_subdomains_reach_scope(self):
-        tid = self.eng.new_task("discover", scope=[{"kind": "domain", "value": "cekat.ai"}])
+        tid = self.eng.new_task("discover", scope=[{"kind": "domain", "value": "acme.io"}])
         s = self.eng.store
-        for a in ({"type": "subdomain", "domain": "app.cekat.ai", "url": "https://app.cekat.ai"},
-                  {"type": "subdomain", "domain": "mail.cekat.ai", "url": "https://mail.cekat.ai"},
+        for a in ({"type": "subdomain", "domain": "app.acme.io", "url": "https://app.acme.io"},
+                  {"type": "subdomain", "domain": "mail.acme.io", "url": "https://mail.acme.io"},
                   {"type": "subdomain", "domain": "cdn.jsdelivr.net", "url": "https://cdn.jsdelivr.net"}):
             s.add_asset(tid, a)
         res = s.sync_scope_from_assets(tid)
         values = {e["value"] for e in s.scope(tid)}
-        self.assertIn("app.cekat.ai", values)
-        self.assertIn("mail.cekat.ai", values)
+        self.assertIn("app.acme.io", values)
+        self.assertIn("mail.acme.io", values)
         self.assertNotIn("cdn.jsdelivr.net", values)
         self.assertEqual(res["added"], 2)
 

@@ -292,7 +292,7 @@ class Scope:
         for m in (RE_DOMAIN.finditer(text) if net_tool else []):
             cand = m.group(0).lower()
             if text[m.start() - 1:m.start()] in ("%", "\\"):
-                continue                      # %2fcekat.ai, escaped literals
+                continue                      # %2facme.io, escaped literals
             ext = cand.rsplit(".", 1)[-1]
             if ext in FILE_EXT or ext in CODE_SUFFIX or ext not in TLD:
                 continue                      # a file, an attribute path, or not a TLD
